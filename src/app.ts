@@ -6,6 +6,10 @@ import { env } from "./config/env.js";
 import { errorHandler } from "./middlewares/errorHandler.js";
 import { notFoundHandler } from "./middlewares/notFound.js";
 import { getAuthNodeHandler } from "./modules/auth/auth.js";
+import {
+  adminCategoriesRouter,
+  categoriesRouter,
+} from "./modules/categories/category.routes.js";
 import { healthRouter } from "./modules/health/health.routes.js";
 import { uploadsRouter } from "./modules/uploads/uploads.routes.js";
 import { usersRouter } from "./modules/users/user.routes.js";
@@ -55,6 +59,8 @@ export function createApp() {
   app.use("/api/health", healthRouter);
   app.use("/api/users", usersRouter);
   app.use("/api/uploads", uploadsRouter);
+  app.use("/api/categories", categoriesRouter);
+  app.use("/api/admin/categories", adminCategoriesRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
