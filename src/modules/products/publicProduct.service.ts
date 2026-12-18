@@ -56,10 +56,11 @@ export async function listPublicProducts(query: PublicProductsQuery): Promise<{
   const pipeline: Document[] = [{ $match: firstMatch }];
 
   const hasPriceFilter = query.minPrice !== undefined || query.maxPrice !== undefined;
+  const sortsByPrice = query.sort === "price_asc" || query.sort === "price_desc";
   const hasExtraFilter =
     hasPriceFilter || query.rating !== undefined || query.fileType !== undefined;
 
-  if (hasPriceFilter) {
+  if (hasPriceFilter || sortsByPrice) {
     pipeline.push({
       $addFields: { effectivePrice: { $ifNull: ["$discountPrice", "$price"] } },
     });
