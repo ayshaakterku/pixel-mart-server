@@ -5,7 +5,10 @@ import helmet from "helmet";
 import { env } from "./config/env.js";
 import { errorHandler } from "./middlewares/errorHandler.js";
 import { notFoundHandler } from "./middlewares/notFound.js";
+import { getAuthNodeHandler } from "./modules/auth/auth.js";
 import { healthRouter } from "./modules/health/health.routes.js";
+import { uploadsRouter } from "./modules/uploads/uploads.routes.js";
+import { usersRouter } from "./modules/users/user.routes.js";
 
 export function createApp() {
   const app = express();
@@ -26,7 +29,18 @@ export function createApp() {
     }),
   );
 
-  app.use(express.json({ limit: "1mb" }));
+  // Better Auth must be mounted before express.json(): it needs the raw body.
+  // Express 5 wildcard syntax: /api/auth/*splat
+  app.all("/api/auth/*splat", async (req, res, next) => {
+    try {
+      const handler = await getAuthNodeHandler();
+      await handler(req, res);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.use(express.json({ limit: "6mb" }));
   app.use(express.urlencoded({ extended: true, limit: "1mb" }));
   app.use(cookieParser());
 
@@ -39,6 +53,8 @@ export function createApp() {
   });
 
   app.use("/api/health", healthRouter);
+  app.use("/api/users", usersRouter);
+  app.use("/api/uploads", uploadsRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
@@ -47,3 +63,4 @@ export function createApp() {
 }
 
 export const app = createApp();
+
