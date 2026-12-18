@@ -6,15 +6,6 @@ const optionalString = z
   .optional()
   .transform((value) => (value && value.trim().length > 0 ? value.trim() : undefined));
 
-const booleanish = (fallback: boolean) =>
-  z
-    .string()
-    .optional()
-    .transform((value) => {
-      if (value === undefined || value.trim() === "") return fallback;
-      return ["1", "true", "yes", "on"].includes(value.trim().toLowerCase());
-    });
-
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
   PORT: z.coerce.number().int().positive().default(5000),
@@ -39,9 +30,8 @@ const envSchema = z.object({
 
   IMGBB_API_KEY: optionalString,
 
-  SSLCOMMERZ_STORE_ID: optionalString,
-  SSLCOMMERZ_STORE_PASSWORD: optionalString,
-  SSLCOMMERZ_IS_SANDBOX: booleanish(true),
+  STRIPE_SECRET_KEY: optionalString,
+  STRIPE_WEBHOOK_SECRET: optionalString,
 
   AI_API_KEY: optionalString,
   AI_BASE_URL: z.string().url().default("https://api.openai.com/v1"),
