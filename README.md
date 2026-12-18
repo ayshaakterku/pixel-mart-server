@@ -4,7 +4,7 @@
 
 - **Live API:** _to be added after deployment_
 - **Client repository:** `../client` (Next.js App Router)
-- **Design/feature docs:** `../docs/features.md`, `../docs/design.md`
+- **Design/feature docs:** `docs/features.md`, `docs/design.md`
 
 ## Key features
 
