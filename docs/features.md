@@ -72,11 +72,11 @@ Login redirects: by role dashboard, or back to the intended path (`?next=/produc
 
 1. Cart is client-side (localStorage) and only stores product IDs + quantity (digital goods: quantity is 1). Prices shown are informational; server is the source of truth.
 2. Checkout sends only product IDs to `POST /api/orders/checkout` with Bearer token.
-3. Server loads products, ensures approved and purchasable, computes subtotal, discount, total in integer cents (BDT), checks the buyer doesn't already own the product, creates a `pending` order with a unique transaction ID.
-4. Server initiates SSLCommerz payment session (`init` API) with `success_url`, `fail_url`, `cancel_url`, `ipn_url` all pointing to Express, and returns the GatewayPageURL.
-5. Client redirects to SSLCommerz.
-6. On success/fail/cancel/IPN Express validates via SSLCommerz `validator/api/validationserverAPI.php`, checks amount, currency (BDT), and transaction ID (`tran_id`). On success, atomically marks the order paid once (`updateOne` with `payment.status: "pending"` guard), increments `totalSales` for each product, and responds with 303 redirect to the client `/payment/success?orderId=...` (or failed/cancelled equivalents).
-7. IPN retries and repeated success callbacks are idempotent: already-paid orders do not increment sales again.
+3. Server loads products, ensures approved and purchasable, computes subtotal, discount, total in integer cents (USD), checks the buyer doesn't already own the product, creates a `pending` order with a unique transaction ID.
+4. Server creates a Stripe Checkout Session (line items derived from database prices, currency `usd`, metadata `orderId`/`transactionId`) with `success_url` and `cancel_url` pointing to the client, and returns the hosted Checkout URL.
+5. Client redirects to Stripe Checkout.
+6. Stripe redirects back to the client result page and calls the Express webhook. Express verifies the webhook signature and re-fetches the Checkout Session from Stripe, checking amount, currency and metadata. On success it atomically marks the order paid once (`updateOne` with `payment.status: "pending"` guard), increments `totalSales` for each product, and the result page polls/fetches the order to confirm. Duplicate webhooks are idempotent.
+7. Webhook retries and repeated confirmation calls are idempotent: already-paid orders do not increment sales again.
 8. Payment result pages: `/payment/success`, `/payment/failed`, `/payment/cancelled` — fetch order status for the logged-in buyer and show summary + download links.
 9. Downloads: `POST /api/orders/:orderId/products/:productId/download-url` verifies auth, buyer owns order, order is paid, then issues a short-lived Supabase signed URL for the private file. Never expose the storage key.
 
@@ -141,7 +141,7 @@ Shared shell: dark ink sidebar (collapsible on mobile with sheet), top bar with 
 - `POST /uploads/signed-url` (signed upload/download helpers, role-aware)
 - `POST /reviews`, `PATCH /reviews/:id`, `DELETE /reviews/:id`
 - `POST /seller-applications`, `GET /seller-applications/me`
-- `POST /orders/checkout`, `GET /orders/mine`, `GET /orders/:id`, `POST /orders/:orderId/products/:productId/download-url`, payment callbacks `POST /payments/sslcommerz/:outcome`, `GET /payments/sslcommerz/:outcome` (form redirects), `POST /payments/sslcommerz/ipn`
+- `POST /orders/checkout`, `GET /orders/mine`, `GET /orders/:id`, `POST /orders/:orderId/products/:productId/download-url`, Stripe webhook `POST /payments/stripe/webhook`, session confirmation `POST /payments/stripe/confirm`
 - `GET /home` or dedicated public endpoints for home sections
 - `/wishlist` toggle/list
 - `POST /ai/recommend`
