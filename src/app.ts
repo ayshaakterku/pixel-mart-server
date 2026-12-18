@@ -11,6 +11,10 @@ import {
   categoriesRouter,
 } from "./modules/categories/category.routes.js";
 import { healthRouter } from "./modules/health/health.routes.js";
+import {
+  adminSellerApplicationsRouter,
+  sellerApplicationsRouter,
+} from "./modules/sellerApplications/sellerApplication.routes.js";
 import { uploadsRouter } from "./modules/uploads/uploads.routes.js";
 import { usersRouter } from "./modules/users/user.routes.js";
 
@@ -61,6 +65,8 @@ export function createApp() {
   app.use("/api/uploads", uploadsRouter);
   app.use("/api/categories", categoriesRouter);
   app.use("/api/admin/categories", adminCategoriesRouter);
+  app.use("/api/seller-applications", sellerApplicationsRouter);
+  app.use("/api/admin/seller-applications", adminSellerApplicationsRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

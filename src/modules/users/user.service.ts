@@ -1,6 +1,6 @@
 import type { Collection, ObjectId } from "mongodb";
 import { getDb } from "../../config/db.js";
-import type { AppUser } from "./user.types.js";
+import type { AppUser, UserRole } from "./user.types.js";
 
 const USERS_COLLECTION = "users";
 
@@ -101,6 +101,16 @@ export async function isLastActiveAdmin(userId: string): Promise<boolean> {
   const target = await users.findOne({ _id: userId });
   if (!target || target.role !== "admin" || target.status !== "active") return false;
   return (await countActiveAdmins()) <= 1;
+}
+
+/** Change a user's role (used when an admin approves a seller application). */
+export async function updateUserRole(id: string, role: UserRole): Promise<AppUser | null> {
+  const users = await usersCollection();
+  return users.findOneAndUpdate(
+    { _id: id },
+    { $set: { role, updatedAt: new Date() } },
+    { returnDocument: "after" },
+  );
 }
 
 export async function updateUserProfile(
