@@ -33,7 +33,7 @@
 | `dotenv` | Local env loading |
 | `eslint`, `typescript-eslint`, `@eslint/js` | Linting |
 
-Additional SDK packages added in later phases: `@supabase/supabase-js` (signed storage URLs), `stripe` (hosted Checkout).
+Additional SDK packages: `@supabase/supabase-js` (signed storage URLs); `stripe` and the LLM client are added with the payment and AI phases.
 
 ## Getting started
 
@@ -105,6 +105,24 @@ Errors use `{ "success": false, "message": "...", "errors": [...] }` with 400 va
 | `GET /api/users/me` | Bearer | Current application profile (role/status read-only) |
 | `PATCH /api/users/me` | Bearer | Update `name`, `image`, `phone`, `bio`; rejects `role`, `status`, `email` (strict schema → 400) |
 | `POST /api/uploads/image` | public, rate limited | Server-side imgBB proxy for profile photo uploads |
+| `POST /api/uploads/product-file/sign` | seller (Bearer) | Validate file name/size and return a signed direct-upload URL + storage key for the private Supabase bucket |
+
+### Catalog, seller applications and products
+
+| Endpoint | Auth | Purpose |
+| --- | --- | --- |
+| `GET /api/categories` | public | Active categories only |
+| `GET/POST/PATCH/DELETE /api/admin/categories[/:id]` | admin | Category CRUD; delete is blocked with 409 while products reference the category (deactivate instead) |
+| `GET /api/seller-applications/me` | Bearer | Latest application for the signed-in user (or `null`) |
+| `POST /api/seller-applications` | buyer | Submit a store application; one pending application per buyer (partial unique index) |
+| `GET /api/admin/seller-applications` | admin | Paginated applications (`status`, `q`) with applicant summary |
+| `PATCH /api/admin/seller-applications/:id/approve` | admin | Approve a pending application and promote the user to `seller` (blocked users rejected) |
+| `PATCH /api/admin/seller-applications/:id/reject` | admin | Reject with required `reason`; buyer may re-apply |
+| `GET /api/products`, `GET /api/products/:idOrSlug` | public | Approved products only, with server-side `q`, `category`, `minPrice`, `maxPrice`, `rating`, `fileType`, `sort`, `page`, `limit` |
+| `GET/POST /api/seller/products`, `GET/PATCH/DELETE /api/seller/products/:id`, `POST /api/seller/products/:id/archive` | seller | Ownership-checked seller product management. New products and edits to approved/rejected products are `pending`; products with sales can only be archived |
+| `GET /api/admin/products`, `GET /api/admin/products/:id`, `PATCH /api/admin/products/:id/{approve,reject,archive}`, `DELETE /api/admin/products/:id` | admin | Moderation with required rejection reason, archive and delete |
+
+**Private product file flow:** the browser asks `POST /api/uploads/product-file/sign` with `{ fileName, fileSize }`. Express validates the extension/size, generates `products/<sellerId>/<uuid>.<ext>` and returns a Supabase signed upload URL. The browser uploads the bytes directly to Supabase Storage (never through Express/Vercel), then sends only the `fileKey` with product create/update. Express checks the key belongs to the seller's folder and verifies the object via Supabase metadata before storing the product; `fileKey` is never included in API responses. Products with sales cannot be deleted by sellers so order history stays intact.
 
 Create the first admin with `npm run seed:admin` after configuring `ADMIN_*` and MongoDB. The script creates the Better Auth user if needed and promotes its profile to active admin.
 
@@ -119,13 +137,21 @@ src/
   config/env.ts           Zod-validated environment
   config/db.ts            Shared MongoDB client/db with serverless-safe caching
   config/auth.ts          Better Auth base URL and server URL helpers
-  config/indexes.ts       Idempotent application index creation
+  config/indexes.ts       Idempotent application index creation (users, categories, sellerApplications, products)
   lib/apiError.ts         ApiError helpers
   lib/apiResponse.ts      sendSuccess, sendError, pagination meta
+  lib/money.ts            Decimal USD string → integer cents parser
+  lib/objectId.ts         Mongo ObjectId validation helpers
+  lib/pagination.ts       Shared page/limit query validators
+  lib/slugify.ts          Slug generator and regex escaping
+  lib/storage.ts          Supabase Storage signed upload, metadata, signed download and cleanup
   middlewares/            errorHandler, notFound, validate, verifyToken (+ role guards)
   modules/auth/           Better Auth instance + Node handler
   modules/users/          Profile service, types, validation, /api/users/me routes
-  modules/uploads/        imgBB profile-image upload proxy
+  modules/categories/     Category types, validation, service, controller, public and admin routes
+  modules/sellerApplications/ Buyer application + admin review routes and workflow
+  modules/products/       Seller lifecycle, public catalog queries, admin moderation
+  modules/uploads/        imgBB proxy + signed seller product-file upload endpoint
   modules/health/         Health route (modular pattern example)
   modules/<name>/         routes, controller, service, validation per domain
   scripts/seed-admin.ts   Initial admin creation/promotion script
