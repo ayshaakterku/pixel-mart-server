@@ -34,6 +34,8 @@ export type PublicUser = {
   bio: string | null;
   role: UserRole;
   status: UserStatus;
+  /** Saved approved product ids, embedded in the user document. */
+  wishlist: string[];
   createdAt: string;
 };
 
@@ -47,6 +49,7 @@ export function toPublicUser(user: AppUser): PublicUser {
     bio: user.bio ?? null,
     role: user.role,
     status: user.status,
+    wishlist: (user.wishlist ?? []).map((id) => String(id)),
     createdAt: user.createdAt.toISOString(),
   };
 }
