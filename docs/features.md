@@ -70,25 +70,26 @@ Login redirects: by role dashboard, or back to the intended path (`?next=/produc
 
 ## 4. Cart, checkout and payment
 
-1. Cart is client-side (localStorage) and only stores product IDs + quantity (digital goods: quantity is 1). Prices shown are informational; server is the source of truth.
-2. Checkout sends only product IDs to `POST /api/orders/checkout` with Bearer token.
-3. Server loads products, ensures approved and purchasable, computes subtotal, discount, total in integer cents (USD), checks the buyer doesn't already own the product, creates a `pending` order with a unique transaction ID.
+1. Cart is reactive client-side state (`localStorage`, quantity always 1). Prices are informational; the server is the source of truth.
+2. Checkout calls `POST /api/orders/quote` (product IDs only) to show server-verified subtotal, discount and total without creating an order.
+3. `POST /api/orders/checkout` accepts only product IDs. The server loads products, requires approved and purchasable items, computes subtotal, discount and total in integer cents (USD), checks the buyer does not already own the product, creates a `pending` order with a unique `orderId` and `transactionId`.
 4. Server creates a Stripe Checkout Session (line items derived from database prices, currency `usd`, metadata `orderId`/`transactionId`) with `success_url` and `cancel_url` pointing to the client, and returns the hosted Checkout URL.
 5. Client redirects to Stripe Checkout.
 6. Stripe redirects back to the client result page and calls the Express webhook. Express verifies the webhook signature and re-fetches the Checkout Session from Stripe, checking amount, currency and metadata. On success it atomically marks the order paid once (`updateOne` with `payment.status: "pending"` guard), increments `totalSales` for each product, and the result page polls/fetches the order to confirm. Duplicate webhooks are idempotent.
 7. Webhook retries and repeated confirmation calls are idempotent: already-paid orders do not increment sales again.
-8. Payment result pages: `/payment/success`, `/payment/failed`, `/payment/cancelled` — fetch order status for the logged-in buyer and show summary + download links.
-9. Downloads: `POST /api/orders/:orderId/products/:productId/download-url` verifies auth, buyer owns order, order is paid, then issues a short-lived Supabase signed URL for the private file. Never expose the storage key.
+8. Payment result pages: `/payment/success` calls `POST /api/payments/stripe/confirm` (server re-fetches the stored session, idempotent), clears the local cart once paid and shows the order summary with download buttons; `/payment/failed` and `/payment/cancelled` show friendly recovery actions and keep the cart. Auth redirects preserve the full path and query string.
+9. Downloads: `POST /api/orders/:orderId/products/:productId/download-url` verifies auth, buyer owns order, order is paid, then issues a 120-second Supabase signed URL for the private file. Never expose the storage key.
+10. Reviews: the product page review panel and `/dashboard/buyer/reviews` use the buyer-only review eligibility/CRUD endpoints; only buyers with a paid order can create, edit or delete their own single review, and product ratings refresh from non-deleted reviews.
 
 ## 5. Dashboards
 
 Shared shell: dark ink sidebar (collapsible on mobile with sheet), top bar with page title + profile menu, content area full-width max-w-7xl, role-specific navigation only. Client layout waits for session before redirecting; server returns 401/403 for wrong role.
 
 ### Buyer `/dashboard/buyer`
-- Overview: total purchases, total spent, downloadable products count, reviews count, recent purchases, recently accessed downloads (aggregation).
+- Overview: total purchases, total spent, downloadable products count, reviews count, 5 recent purchases, 5 recently accessed downloads with secure re-download (`GET /buyer/dashboard`, aggregation).
 - `/purchases`: own orders table (Order ID, date, products, total, payment status, order status, details, secure download).
 - `/reviews`: list own reviews, create for eligible purchases, edit, delete.
-- `/wishlist`: saved approved products, remove, move to cart.
+- `/wishlist`: optional feature, not implemented in Phase 6.
 - `/profile`: name, email, photo, phone, bio; role/status read-only.
 
 ### Seller `/dashboard/seller`
@@ -96,8 +97,8 @@ Shared shell: dark ink sidebar (collapsible on mobile with sheet), top bar with 
 - `/products/add`: form with category dropdown from active categories, descriptions, thumbnail, previews, product file (direct-to-Supabase signed upload), price, discount price, tags, file type, file size. Saves as `pending`. Only private storage key is stored.
 - `/products`: own products table (name, category, price, sales, rating, status, created date, rejection reason) with view/edit/archive/delete. Significant edits reset status to `pending`.
 - `/products/[id]/edit`: update own product; price/name/category/description/file changes re-enter moderation.
-- `/sales`: paid order line items for own products (order ID, product, date, quantity, gross, 10% commission, net).
-- `/earnings`: gross, commission (10%), net (90%), history from verified paid orders.
+- `/sales`: paid order line items for own products (order ID, product, date, quantity, gross, 10% commission rounded per item, net).
+- `/earnings`: gross, commission (10%), net (90%), monthly history from verified paid orders (no payouts).
 - `/reviews`: read-only reviews for own products, filter by product and rating.
 - `/profile`: photo, bio, contact, public profile preview with approved listings.
 
@@ -107,8 +108,8 @@ Shared shell: dark ink sidebar (collapsible on mobile with sheet), top bar with 
 - `/sellers`: seller applications review; approve (role → seller) / reject with reason.
 - `/products`: all products paginated; view, approve, reject (reason required), archive, delete.
 - `/orders`: all orders; search by order ID/buyer email, filter by status, details. No manual mark-paid.
-- `/payments`: transaction ID, order ID, buyer, gateway, amount, status, validation date, masked validation details; search/filter. No sensitive gateway secrets.
-- `/reviews`: all reviews; soft-delete with required moderation reason.
+- `/payments`: transaction ID, order ID, buyer, gateway, amount, status, validation date, allowlisted non-sensitive validation details; search/filter. No sensitive gateway secrets or card data.
+- `/reviews`: all reviews (active/removed/all); soft-delete with required moderation reason, mark moderator/time and recalculate product rating.
 - `/categories`: CRUD categories (needed for Add Product category dropdown). Six application collections only; categories embed nothing extra.
 
 ## 6. AI recommendations
@@ -147,11 +148,11 @@ Shared shell: dark ink sidebar (collapsible on mobile with sheet), top bar with 
 - `POST /orders/checkout`, `POST /orders/quote`, `GET /orders/mine`, `GET /orders/:id`, `POST /orders/:orderId/cancel`, `POST /orders/:orderId/products/:productId/download-url`, Stripe webhook `POST /payments/stripe/webhook`, session confirmation `POST /payments/stripe/confirm`
 - `GET /home` (implemented: aggregated Home overview)
 - `GET /creators/:id` (implemented: public active creator profile + approved products)
-- `/wishlist` toggle/list
-- `POST /ai/recommend`
-- Admin: `/admin/stats`, `/admin/users`, `/admin/sellers`, `/admin/products`, `/admin/orders`, `/admin/payments`, `/admin/reviews`, `/admin/categories`
-- Seller: `/seller/stats`, `/seller/products`, `/seller/sales`, `/seller/earnings`, `/seller/reviews`
-- Buyer: `/buyer/stats`
+- Dashboard APIs use `verifyToken` + role guard and read the live role/status from MongoDB:
+  - Buyer: `GET /buyer/dashboard`
+  - Seller: `GET /seller/dashboard`, `GET /seller/sales` (`page`, `limit`), `GET /seller/earnings`, `GET /seller/reviews` (`productId`, `rating`, `page`, `limit`)
+  - Admin: `GET /admin/dashboard`; users `GET /admin/users` (`q`, `role`, `status`, paginated), `GET /admin/users/:id`, `PATCH /admin/users/:id/role` (strict `{ role }`), `PATCH /admin/users/:id/block`, `PATCH /admin/users/:id/unblock`; orders `GET /admin/orders` (`q`, `status`, paginated), `GET /admin/orders/:orderId`; payments `GET /admin/payments` (`q`, `status`, paginated; safe validation fields only); reviews `GET /admin/reviews` (`status=active|removed|all`, `productId`, `rating`, `q`, paginated), `PATCH /admin/reviews/:id/remove` (strict `{ reason }` 5–500 characters, soft-delete + rating recalculation)
+- Planned optional/AI endpoints: `/wishlist` toggle/list, `POST /ai/recommend`, `GET /products/compare?ids=...`
 - `GET /users/me`, `PATCH /users/me`
 
 Every list endpoint returns `{ success: true, data: [...], meta: { total, page, limit, totalPages } }`.

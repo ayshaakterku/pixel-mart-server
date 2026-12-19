@@ -16,6 +16,7 @@
 - Seller applications with admin approval, product moderation with rejection reasons
 - Stripe test-mode hosted Checkout initiated by Express: strict product-ID checkout payloads, database-only pricing, signed webhooks with re-fetched session verification, idempotent paid transitions and short-lived signed downloads
 - Verified-purchase reviews: only buyers with a paid order can review; one per buyer per product, editable/deletable by the author, with product ratings recomputed from non-deleted reviews
+- Role-scoped dashboards backed by MongoDB aggregation pipelines: buyer purchases/downloads/reviews overview, seller product/sales/earnings/reviews analytics with a 10% platform commission and 90% net share, and admin analytics, user management, order/payment audit and review moderation
 - Supabase Storage private bucket with signed upload/download URLs for product files
 - AI product recommendations through a server-only LLM API key with rate limiting and timeouts
 - Storefront helpers: wishlist toggle/list and product comparison
@@ -77,7 +78,7 @@ Never commit `.env` files. Use `.env.example` as the template.
 | `npm run start` | Run the compiled server |
 | `npm run typecheck` | TypeScript check without emit |
 | `npm run lint` | ESLint |
-| `npm test` | Unit tests for checkout validation, server pricing, Stripe verification, idempotent webhooks and download access |
+| `npm test` | Unit tests for earnings/monthly dashboard helpers, dashboard validation, checkout validation, server pricing, Stripe verification, idempotent webhooks and download access |
 | `npm run seed:admin` | Create/promote the initial admin from `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` |
 
 ## Response format
@@ -175,9 +176,47 @@ Reviews are only accepted from active buyers with a paid order containing the pr
 | `PATCH /api/reviews/:id` | buyer (owner) | Edit own review rating/comment; 403 for another buyer |
 | `DELETE /api/reviews/:id` | buyer (owner) | Delete own review; 403 for another buyer |
 
-Public verified reviews remain at `GET /api/products/:idOrSlug/reviews` (non-deleted reviews only). Every create, update or delete recomputes the product's `ratingAvg` and `ratingCount` from non-deleted reviews. Admin moderation (soft delete with required reason) arrives with the admin dashboard phase; the `reviews` documents already carry `isDeleted`, `moderationReason`, `moderatedBy` and `moderatedAt` fields.
+Public verified reviews remain at `GET /api/products/:idOrSlug/reviews` (non-deleted reviews only). Every create, update, delete or admin moderation recomputes the product's `ratingAvg` and `ratingCount` from non-deleted reviews. Admin moderation soft-deletes the review with a required reason via `PATCH /api/admin/reviews/:id/remove`, keeping the row and buyer for the audit trail; the `reviews` collection stores `isDeleted`, `moderationReason`, `moderatedBy` and `moderatedAt`.
 
 Create the first admin with `npm run seed:admin` after configuring `ADMIN_*` and MongoDB. The script creates the Better Auth user if needed and promotes its profile to active admin.
+
+## Role-scoped dashboards (aggregation pipelines)
+
+Every dashboard endpoint requires a Bearer JWT verified by `verifyToken` and the matching role guard (`verifyBuyer`, `verifySeller`, `verifyAdmin`). Identity always comes from the verified token's live database profile, never from client input; missing/invalid/expired tokens return 401, wrong roles and blocked accounts return 403. All lists return `{ data: [...], meta: { total, page, limit, totalPages } }`.
+
+### Buyer (`/api/buyer`)
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/buyer/dashboard` | Own overview: paid order count, total spent, unique downloadable products, non-deleted review count, 5 recent paid purchases and 5 recently accessed downloads |
+
+### Seller (`/api/seller`)
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/seller/dashboard` | Own product counts by status, all-time paid units/gross/commission/net, weighted average rating, a zero-filled 12-month gross vs net series and top 5 best-selling products |
+| `GET /api/seller/sales` | Paginated paid line items for own products (`page`, `limit` up to 50) with order ID, product, date, quantity, gross, commission and net, plus all-time totals |
+| `GET /api/seller/earnings` | All-time gross, 10% commission, 90% net and monthly earnings history (newest first) |
+| `GET /api/seller/reviews` | Read-only, non-deleted verified reviews for own products (`productId`, `rating`, `page`, `limit`), returning summary counts and the seller's product options for filtering |
+
+**Commission math:** `src/lib/earnings.ts` defines `PLATFORM_COMMISSION_RATE = 0.1`, `platformCommissionCents(gross) = Math.floor(gross * 0.1 + 0.5)` and `sellerNetCents = gross - commission`. The same formula is applied per paid line item in MongoDB with `$floor/$add/$multiply` so the sales table, earnings summary, chart and dashboard totals agree to the cent; commission plus net always equals gross. No payout automation is implemented.
+
+### Admin (`/api/admin`)
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/admin/dashboard` | Platform totals (users by role, blocked users, products by status, pending seller applications, pending approvals, orders, paid orders, verified gross revenue), zero-filled 12-month verified revenue/paid-order series, 12-month registrations and top-8 category distribution |
+| `GET /api/admin/users` | Paginated users (`q` matches name/email, `role`, `status`, `page`, `limit` up to 50) |
+| `GET /api/admin/users/:id` | One user profile with role and status |
+| `PATCH /api/admin/users/:id/role` | Change role among `buyer`, `seller`, `admin`; strict body `{ role }`. The last active admin cannot be demoted (409) |
+| `PATCH /api/admin/users/:id/block` / `unblock` | Block or unblock an account; admins cannot block themselves and the last active admin cannot be blocked (409) |
+| `GET /api/admin/orders` | Paginated orders (`q` matches order ID or buyer email, `status`, `page`, `limit`): items, totals, payment and order status, buyer reference |
+| `GET /api/admin/orders/:orderId` | One order with the same projection; there is deliberately no endpoint to mark an order paid manually |
+| `GET /api/admin/payments` | Paginated payment audit derived from embedded order payment data (`q` matches transaction ID, order ID or buyer email; `status`). Projection allowlists only `validationDetails.{sessionId,mode,status,paymentStatus,amountTotal,currency,livemode}` — no card data, secret keys, session URLs or payment intent IDs |
+| `GET /api/admin/reviews` | Paginated reviews across all products (`status=active|removed|all`, default `active`; `productId`, `rating`, `q`) with buyer, product and moderation metadata |
+| `PATCH /api/admin/reviews/:id/remove` | Soft-delete a review with a required `reason` (5–500 characters), record moderator/time and recalculate the product's rating; 409 if already removed |
+
+**Monthly series:** `src/lib/monthly.ts` builds UTC `"YYYY-MM"` keys for the last 12 months and zero-fills aggregation rows so charts always receive 12 ascending points. Verified revenue counts only orders with `orderStatus: "paid"` and `payment.status: "paid"`; product performance and ratings are computed from MongoDB data, never hardcoded.
 
 ## Project structure
 
@@ -193,6 +232,8 @@ src/
   config/indexes.ts       Idempotent application index creation (users, categories, sellerApplications, products, reviews)
   lib/apiError.ts         ApiError helpers
   lib/apiResponse.ts      sendSuccess, sendError, pagination meta
+  lib/earnings.ts         10% platform commission helpers and matching MongoDB aggregation expression
+  lib/monthly.ts          UTC month keys, window starts, labels and zero-filled series helper
   lib/money.ts            Decimal USD string → integer cents parser
   lib/objectId.ts         Mongo ObjectId validation helpers
   lib/pagination.ts       Shared page/limit query validators
@@ -208,6 +249,9 @@ src/
   modules/orders/         Server-priced checkout, quotes, buyer orders, downloads and idempotent payment transitions
   modules/payments/       Stripe raw-body webhook handler and success-page confirmation
   modules/reviews/        Public verified reviews + buyer verified-purchase review CRUD
+  modules/buyer/          Buyer dashboard overview aggregation (/api/buyer)
+  modules/seller/         Seller dashboard, sales, earnings and read-only reviews (/api/seller)
+  modules/admin/          Admin dashboard, users, orders, payments and review moderation (/api/admin)
   modules/creators/       Public creator profiles and featured creator aggregation
   modules/home/           Aggregated Home overview (featured, trending, recent, creators, reviews)
   modules/uploads/        imgBB proxy + signed seller product-file upload endpoint
@@ -215,6 +259,7 @@ src/
   modules/<name>/         routes, controller, service, validation per domain
   scripts/seed-admin.ts   Initial admin creation/promotion script
   tests/payments.test.ts  Checkout/pricing/Stripe verification/idempotency/download access tests
+  tests/dashboard.test.ts Commission/monthly helpers and dashboard validation schema tests
   types/express.d.ts      Express Request.user augmentation
 ```
 
