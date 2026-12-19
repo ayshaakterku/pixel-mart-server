@@ -1,7 +1,14 @@
 import type { Request, Response } from "express";
 import { buildPaginationMeta, sendSuccess } from "../../lib/apiResponse.js";
-import { getPublicProductByIdOrSlug, listPublicProducts } from "./publicProduct.service.js";
-import type { PublicProductsQuery } from "./product.validation.js";
+import {
+  getPublicProductByIdOrSlug,
+  comparePublicProducts,
+  listPublicProducts,
+} from "./publicProduct.service.js";
+import type {
+  CompareProductsQuery,
+  PublicProductsQuery,
+} from "./product.validation.js";
 
 type Validated = {
   query?: unknown;
@@ -24,4 +31,15 @@ export async function getProduct(_req: Request, res: Response) {
   const { params } = getValidated(res) as { params: { idOrSlug: string } };
   const product = await getPublicProductByIdOrSlug(params.idOrSlug);
   sendSuccess(res, { product });
+}
+
+export async function compareProducts(_req: Request, res: Response) {
+  const { query } = getValidated(res) as { query: CompareProductsQuery };
+  const data = await comparePublicProducts(query.ids);
+  sendSuccess(res, data, {
+    message:
+      data.items.length === 0
+        ? "No selected products are available to compare"
+        : "Products ready to compare",
+  });
 }

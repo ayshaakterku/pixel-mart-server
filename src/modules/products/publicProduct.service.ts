@@ -134,6 +134,45 @@ export async function listPublicProducts(query: PublicProductsQuery): Promise<{
   };
 }
 
+/**
+ * Public comparison: load up to three approved products by id, preserving the
+ * requested order. Ids that are missing or not approved are reported back so
+ * the client can explain why they were skipped.
+ */
+export async function comparePublicProducts(ids: string[]): Promise<{
+  items: PublicProduct[];
+  missingIds: string[];
+}> {
+  const uniqueIds = Array.from(new Set(ids.map((id) => id.toLowerCase())));
+  if (uniqueIds.length === 0) return { items: [], missingIds: [] };
+
+  const collection = await productsCollection();
+  const docs = await collection
+    .aggregate<ProductWithRefs>([
+      {
+        $match: {
+          _id: { $in: uniqueIds.map((id) => new ObjectId(id)) },
+          status: "approved",
+        },
+      },
+      ...categoryLookupStages,
+      ...sellerLookupStages,
+    ])
+    .toArray();
+
+  const byId = new Map(docs.map((doc) => [doc._id.toHexString(), toPublicProduct(doc)]));
+  const items: PublicProduct[] = [];
+  const missingIds: string[] = [];
+
+  for (const id of uniqueIds) {
+    const product = byId.get(id);
+    if (product) items.push(product);
+    else missingIds.push(id);
+  }
+
+  return { items, missingIds };
+}
+
 /** Public product details by Mongo id or slug. Only approved products are visible. */
 export async function getPublicProductByIdOrSlug(identifier: string): Promise<PublicProduct> {
   const filter: Document = isObjectIdString(identifier)

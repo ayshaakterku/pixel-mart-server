@@ -220,9 +220,36 @@ export const rejectProductSchema = z
   })
   .strict();
 
+export const compareProductsQuerySchema = z.object({
+  ids: z
+    .string()
+    .trim()
+    .min(1, "Select at least one product to compare")
+    .transform((value) =>
+      value
+        .split(",")
+        .map((part) => part.trim().toLowerCase())
+        .filter(Boolean),
+    )
+    .pipe(
+      z
+        .array(
+          z
+            .string()
+            .regex(OBJECT_ID_PATTERN, "One or more product ids are invalid"),
+        )
+        .min(1, "Select at least one product to compare")
+        .max(3, "You can compare up to 3 products"),
+    )
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: "Choose different products to compare",
+    }),
+});
+
 export type CreateProductInput = z.infer<typeof createProductSchema>;
 export type UpdateProductInput = z.infer<typeof updateProductSchema>;
 export type PublicProductsQuery = z.infer<typeof publicProductsQuerySchema>;
+export type CompareProductsQuery = z.infer<typeof compareProductsQuerySchema>;
 export type SellerProductsQuery = z.infer<typeof sellerProductsQuerySchema>;
 export type AdminProductsQuery = z.infer<typeof adminProductsQuerySchema>;
 export type RejectProductInput = z.infer<typeof rejectProductSchema>;

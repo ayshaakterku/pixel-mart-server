@@ -11,6 +11,7 @@ import {
   categoriesRouter,
 } from "./modules/categories/category.routes.js";
 import { adminRouter } from "./modules/admin/admin.routes.js";
+import { aiRouter } from "./modules/ai/ai.routes.js";
 import { buyerRouter } from "./modules/buyer/buyer.routes.js";
 import { sellerRouter } from "./modules/seller/seller.routes.js";
 import { healthRouter } from "./modules/health/health.routes.js";
@@ -29,6 +30,7 @@ import {
 } from "./modules/sellerApplications/sellerApplication.routes.js";
 import { uploadsRouter } from "./modules/uploads/uploads.routes.js";
 import { usersRouter } from "./modules/users/user.routes.js";
+import { wishlistRouter } from "./modules/wishlist/wishlist.routes.js";
 
 export function createApp() {
   const app = express();
@@ -88,8 +90,10 @@ export function createApp() {
   app.use("/api/seller-applications", sellerApplicationsRouter);
   app.use("/api/admin/seller-applications", adminSellerApplicationsRouter);
   app.use("/api/home", homeRouter);
+  app.use("/api/ai", aiRouter);
   app.use("/api/creators", creatorsRouter);
   app.use("/api/products", publicProductsRouter);
+  app.use("/api/wishlist", wishlistRouter);
   app.use("/api/seller/products", sellerProductsRouter);
   app.use("/api/admin/products", adminProductsRouter);
   app.use("/api/orders", ordersRouter);
