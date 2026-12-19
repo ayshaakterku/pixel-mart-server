@@ -51,9 +51,15 @@ Login redirects: by role dashboard, or back to the intended path (`?next=/produc
 
 ### Product details `/product/[id]`
 - Approved product only (public). Shows name, category, short/full description, thumbnail, previews, price, discount price, seller (link to public seller profile), average rating, verified reviews, file type/size, tags, last updated.
-- Actions: Buy Now (adds to cart then goes to checkout), Add to Cart. Guests → `/login?next=/product/[id]`.
-- Only buyers may purchase. Sellers/admins see an informational note.
+- Actions: Buy Now (adds to cart then goes to checkout), Add to Cart, Wishlist and Compare toggles. Guests → `/login?next=/product/[id]` (wishlist also restores the product page after sign-in; compare is local and guest-friendly).
+- Only buyers may purchase (and only buyers keep a wishlist). Sellers/admins see an informational note.
 - Order summary: subtotal, discount, final amount.
+
+### Compare `/compare`
+- Public page that reads product ids from `?ids=<id>,<id>,<id>` (1–3 unique Mongo ObjectIds, parsed and deduplicated client-side) and fetches facts from `GET /api/products/compare?ids=...`.
+- Side-by-side table on desktop and stacked cards on mobile comparing price (including discount), category, file type, file size, rating/reviews, total sales, last updated, tags, short description and full description.
+- Comparison selections live in `localStorage` (`pixelmart:compare`, max 3, no duplicates). A floating tray on every page except `/compare` shows the selected products; when fewer than 2 are selected the Compare button is disabled with a hint, and the tray offers remove/clear.
+- Only approved products are returned; ids that are missing or unapproved are reported as `missingIds`, pruned from localStorage and explained with a notice. Empty state when nothing is selected.
 
 ### Reviews
 - Review requires a paid order containing the product by the logged-in buyer.
@@ -89,7 +95,7 @@ Shared shell: dark ink sidebar (collapsible on mobile with sheet), top bar with 
 - Overview: total purchases, total spent, downloadable products count, reviews count, 5 recent purchases, 5 recently accessed downloads with secure re-download (`GET /buyer/dashboard`, aggregation).
 - `/purchases`: own orders table (Order ID, date, products, total, payment status, order status, details, secure download).
 - `/reviews`: list own reviews, create for eligible purchases, edit, delete.
-- `/wishlist`: optional feature, not implemented in Phase 6.
+- `/wishlist`: buyer-only wishlist page (`GET /api/wishlist`) showing saved approved products as live product cards; removing a saved product updates the grid and shared profile immediately. Unavailable products are pruned automatically by the server.
 - `/profile`: name, email, photo, phone, bio; role/status read-only.
 
 ### Seller `/dashboard/seller`
@@ -114,15 +120,17 @@ Shared shell: dark ink sidebar (collapsible on mobile with sheet), top bar with 
 
 ## 6. AI recommendations
 
-- `POST /api/ai/recommend` (rate-limited, auth optional): body `{ query }`.
-- Server builds a shortlist of approved products from MongoDB (keyword match on query/tags/category, fallback top approved by sales, capped ~20), sends compact product facts to an OpenAI-compatible LLM API with a prompt to rank and explain.
-- Model returns JSON `{ recommendations: [{ id, reason, matchScore }], summary }`. Server keeps only IDs present in the shortlist.
-- Timeout handling, graceful failure message, loading state in UI. API key only in server env.
+- `POST /api/ai/recommend` (public, 15 requests per 10 minutes per IP, strict body `{ query }`, 5–400 characters): returns `{ query, summary, recommendations: [{ product, reason, matchScore }], shortlistSize }` with at most 3 ranked approved products.
+- Server builds a shortlist of up to 20 approved products from MongoDB with an aggregation that extracts keywords from the request and scores them against name, tags, category, seller, short and full description, blended with rating and `ln(totalSales + 1)`; when no keyword matches it still surfaces top-quality approved products.
+- Compact product facts (id, name, category, short description, tags, file type, price/discount, rating, sales) are sent to an OpenAI-compatible `/chat/completions` endpoint (`AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY`) with a system prompt to rank up to 3 and explain why, requesting `response_format: { type: "json_object" }`.
+- The parser accepts plain, fenced or chatty JSON, validates `{ summary, recommendations: [{ id, reason, matchScore }] }`, truncates text (reason ≤ 240 chars, summary ≤ 280 chars), drops unknown/duplicate ids and keeps only ids that exist in the shortlist. Product objects returned to the browser always come from MongoDB, never from the model.
+- Errors: missing `AI_API_KEY` or provider 429 → 503; unreachable provider, provider error, empty or unparseable response → 502; provider timeout (15 s) → 504; invalid query → 400; rate limit → 429. The browser uses a 20 s `AbortController` timeout mapped to a friendly 504 message.
+- Home renders the live AI Finder: textarea with character counter, example prompt chips, loading status, friendly error with retry, empty state and ranked recommendation cards with thumbnail, match %, "Why it fits" reason and wishlist/compare actions. The key only exists in the server environment; the browser only calls `/api/ai/recommend`.
 
 ## 7. Optional features
 
-- **Wishlist**: embedded `wishlist: ObjectId[]` in `users`, no duplicates (`$addToSet`), toggle from product card/details, buyer dashboard page.
-- **Comparison**: compare up to 3 products (price, category, file type, rating, seller, sales). Client-side IDs stored in localStorage; facts fetched from server via `GET /api/products/compare?ids=...`.
+- **Wishlist**: embedded `wishlist: ObjectId[]` in `users` (no extra collection), buyer-only `/api/wishlist`. `POST /api/wishlist` saves an approved product (`$addToSet` + `$ne` guard for atomic duplicate prevention, idempotent); `DELETE /api/wishlist/:productId` removes it; `GET /api/wishlist` returns approved items newest-saved first and prunes ids that are no longer approved with `$pullAll`. Heart buttons on product cards, product details, AI recommendation cards and the compare page toggle saved state by syncing the returned `wishlist` array into the auth profile.
+- **Comparison**: up to 3 products (price and discount, category, file type, file size, rating, sales, last updated, tags, short/full description). Selected product summaries are stored in `localStorage` (`pixelmart:compare`, reactive through `useSyncExternalStore`, synced across tabs) with a floating tray; product facts are always fetched fresh from the server via `GET /api/products/compare?ids=...` on `/compare`.
 
 ## 8. Data model (six application collections)
 
@@ -137,7 +145,7 @@ Shared shell: dark ink sidebar (collapsible on mobile with sheet), top bar with 
 
 - `GET /health`
 - `/auth/*` Better Auth handler
-- `GET /products` (public, approved only, search by product text or creator name, filter/sort/pagination), `GET /products/:idOrSlug` (approved only), `GET /products/:idOrSlug/reviews` (public verified reviews), `GET /products/compare`
+- `GET /products` (public, approved only, search by product text or creator name, filter/sort/pagination), `GET /products/:idOrSlug` (approved only), `GET /products/:idOrSlug/reviews` (public verified reviews), `GET /products/compare?ids=<id>,<id>,<id>` (public, 1–3 unique ObjectIds, returns approved `items` in requested order plus `missingIds`)
 - `GET /seller/products` (seller owner, paginated), `POST /seller/products` (seller owner, saved as pending), `GET /seller/products/:id`, `PATCH /seller/products/:id` (major edits resubmit to pending), `POST /seller/products/:id/archive`, `DELETE /seller/products/:id`
 - `POST /uploads/image` (imgBB proxy for profile/catalog images), `POST /uploads/product-file/sign` (seller only: returns a signed direct-upload URL and storage key for the private bucket)
 - `POST /reviews` (buyer with paid order), `PATCH /reviews/:id`, `DELETE /reviews/:id` (author only), `GET /reviews/me`, `GET /reviews/eligible`, `GET /reviews/eligibility?productId=`
@@ -152,7 +160,8 @@ Shared shell: dark ink sidebar (collapsible on mobile with sheet), top bar with 
   - Buyer: `GET /buyer/dashboard`
   - Seller: `GET /seller/dashboard`, `GET /seller/sales` (`page`, `limit`), `GET /seller/earnings`, `GET /seller/reviews` (`productId`, `rating`, `page`, `limit`)
   - Admin: `GET /admin/dashboard`; users `GET /admin/users` (`q`, `role`, `status`, paginated), `GET /admin/users/:id`, `PATCH /admin/users/:id/role` (strict `{ role }`), `PATCH /admin/users/:id/block`, `PATCH /admin/users/:id/unblock`; orders `GET /admin/orders` (`q`, `status`, paginated), `GET /admin/orders/:orderId`; payments `GET /admin/payments` (`q`, `status`, paginated; safe validation fields only); reviews `GET /admin/reviews` (`status=active|removed|all`, `productId`, `rating`, `q`, paginated), `PATCH /admin/reviews/:id/remove` (strict `{ reason }` 5–500 characters, soft-delete + rating recalculation)
-- Planned optional/AI endpoints: `/wishlist` toggle/list, `POST /ai/recommend`, `GET /products/compare?ids=...`
+- Buyer wishlist (`verifyToken` + `verifyBuyer`): `GET /wishlist`, `POST /wishlist` (strict `{ productId }`), `DELETE /wishlist/:productId`
+- AI recommendations: `POST /ai/recommend` (public, rate-limited, strict `{ query }`)
 - `GET /users/me`, `PATCH /users/me`
 
 Every list endpoint returns `{ success: true, data: [...], meta: { total, page, limit, totalPages } }`.

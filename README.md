@@ -18,8 +18,8 @@
 - Verified-purchase reviews: only buyers with a paid order can review; one per buyer per product, editable/deletable by the author, with product ratings recomputed from non-deleted reviews
 - Role-scoped dashboards backed by MongoDB aggregation pipelines: buyer purchases/downloads/reviews overview, seller product/sales/earnings/reviews analytics with a 10% platform commission and 90% net share, and admin analytics, user management, order/payment audit and review moderation
 - Supabase Storage private bucket with signed upload/download URLs for product files
-- AI product recommendations through a server-only LLM API key with rate limiting and timeouts
-- Storefront helpers: wishlist toggle/list and product comparison
+- AI Finder (`POST /api/ai/recommend`): public, rate-limited endpoint that builds an approved-product shortlist from MongoDB with an aggregation, asks a server-only OpenAI-compatible LLM to rank up to three with reasons, validates the JSON and returns only products from the shortlist
+- Buyer wishlist (`/api/wishlist`) embedded in `users.wishlist` with atomic duplicate prevention and stale-id pruning; public side-by-side comparison (`GET /api/products/compare`) for 1–3 approved products
 
 ## Tech stack & npm packages
 
@@ -36,7 +36,7 @@
 | `stripe` | Stripe Node SDK: hosted Checkout Sessions, session re-fetch and webhook signature verification |
 | `eslint`, `typescript-eslint`, `@eslint/js` | Linting |
 
-Other SDK packages: `@supabase/supabase-js` (signed private storage URLs). The LLM client for AI recommendations is added with the AI phase.
+Other SDK packages: `@supabase/supabase-js` (signed private storage URLs). AI recommendations call an OpenAI-compatible `/chat/completions` endpoint with the built-in `fetch` (no provider SDK).
 
 ## Getting started
 
@@ -78,7 +78,7 @@ Never commit `.env` files. Use `.env.example` as the template.
 | `npm run start` | Run the compiled server |
 | `npm run typecheck` | TypeScript check without emit |
 | `npm run lint` | ESLint |
-| `npm test` | Unit tests for earnings/monthly dashboard helpers, dashboard validation, checkout validation, server pricing, Stripe verification, idempotent webhooks and download access |
+| `npm test` | Unit tests for earnings/monthly dashboard helpers, dashboard validation, checkout validation, server pricing, Stripe verification, idempotent webhooks, download access, AI response parsing/validation, wishlist and comparison validation |
 | `npm run seed:admin` | Create/promote the initial admin from `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` |
 
 ## Response format
@@ -218,6 +218,43 @@ Every dashboard endpoint requires a Bearer JWT verified by `verifyToken` and the
 
 **Monthly series:** `src/lib/monthly.ts` builds UTC `"YYYY-MM"` keys for the last 12 months and zero-fills aggregation rows so charts always receive 12 ascending points. Verified revenue counts only orders with `orderStatus: "paid"` and `payment.status: "paid"`; product performance and ratings are computed from MongoDB data, never hardcoded.
 
+## AI Finder, wishlist and product comparison
+
+### AI recommendations
+
+| Endpoint | Auth | Purpose |
+| --- | --- | --- |
+| `POST /api/ai/recommend` | public, rate limited (15 requests / 10 minutes per IP) | Body is strictly `{ query }` (trimmed, 5–400 characters). Returns `{ query, summary, recommendations: [{ product, reason, matchScore }], shortlistSize }` with at most 3 ranked approved products |
+
+Flow:
+
+1. **Shortlist from MongoDB** (`buildShortlistPipeline` in `src/modules/ai/ai.service.ts`): the query is split into up to 12 lowercase keywords (short common words removed). An aggregation over `{ status: "approved" }` scores each keyword against the product name (weight 8), tags (6), category (4), seller name (3), short description (2) and full description (1), then blends rating (`ratingAvg * 0.75`) and popularity (`ln(totalSales + 1) * 0.5`). The top 20 are joined with category/seller lookups and serialised as `PublicProduct` objects. When no keyword matches, the quality terms still surface the strongest approved products.
+2. **Ask the model** (`requestChatCompletion`): compact facts (id, name, category, short description, up to 10 tags, file type, effective/regular price, rating string, total sales) go to `${AI_BASE_URL}/chat/completions` with `model: AI_MODEL`, `Authorization: Bearer AI_API_KEY`, `response_format: { type: "json_object" }`, `max_completion_tokens: 800` and a 15-second `AbortSignal.timeout`. The system prompt requires JSON `{ summary, recommendations: [{ id, reason, matchScore }] }`, at most 3 unique shortlist ids, and forbids inventing products.
+3. **Validate the response** (`src/modules/ai/ai.parser.ts`): strips optional markdown fences, extracts the JSON object/array, keeps only ids present in the shortlist, drops duplicates and missing reasons, caps at 3 recommendations, truncates reasons to 240 characters and summary to 280, and clamps `matchScore` to an integer 0–100 (or `null` if omitted). Returned `product` objects always come from MongoDB, never from the model.
+4. **Errors:** missing `AI_API_KEY` or provider 429 → 503; unreachable provider, non-OK provider response, empty content or unparseable/structurally invalid JSON → 502; provider timeout → 504; validation failure → 400; rate limit → 429. With no approved products in MongoDB the endpoint returns an empty recommendation list and an explanatory summary without calling the model.
+
+`AI_API_KEY` is only read from the server environment. The public client calls `/api/ai/recommend` (it never contacts the model provider) and adds its own 20-second client timeout.
+
+### Wishlist
+
+All wishlist routes require `verifyToken` + `verifyBuyer` and read/write `users.wishlist: ObjectId[]` (no extra collection). Blocked accounts and other roles receive 403.
+
+| Endpoint | Auth | Purpose |
+| --- | --- | --- |
+| `GET /api/wishlist` | buyer | Saved approved products (`items`, newest saved first) and the current id list (`wishlist`). Ids that are missing or no longer approved are pruned from the user document with `$pullAll` |
+| `POST /api/wishlist` | buyer | Strict body `{ productId }`. The product must be `approved` (404 otherwise). `updateOne({ _id, wishlist: { $ne: productId } }, { $addToSet: ... })` makes duplicate prevention atomic and the call idempotent; returns `{ productId, added, wishlist }` |
+| `DELETE /api/wishlist/:productId` | buyer | Idempotent `$pull`; returns `{ productId, removed, wishlist }` |
+
+`GET /api/users/me` includes the buyer's saved product ids as `wishlist` so the client can show saved state immediately.
+
+### Product comparison
+
+| Endpoint | Auth | Purpose |
+| --- | --- | --- |
+| `GET /api/products/compare?ids=<id>,<id>,<id>` | public | Accepts a comma-separated `ids` query value with 1–3 unique Mongo ObjectIds (lowercased). Returns `{ items, missingIds }`: approved `PublicProduct` objects in requested order, plus requested ids that were not found or not approved |
+
+The route is mounted before `GET /api/products/:idOrSlug` so `compare` is never parsed as a product identifier. Invalid, empty, duplicate or more-than-three ids return 400. Comparison facts always come fresh from MongoDB; the client only stores selected product summaries (id, name, slug, thumbnail) in `localStorage`.
+
 ## Project structure
 
 ```
@@ -245,7 +282,9 @@ src/
   modules/users/          Profile service, types, validation, /api/users/me routes
   modules/categories/     Category types, validation, service, controller, public and admin routes
   modules/sellerApplications/ Buyer application + admin review routes and workflow
-  modules/products/       Seller lifecycle, public catalog queries, admin moderation
+  modules/products/       Seller lifecycle, public catalog queries, public comparison, admin moderation
+  modules/wishlist/       Buyer-only wishlist list/add/remove on embedded users.wishlist (/api/wishlist)
+  modules/ai/             AI Finder validation, shortlist aggregation, provider call and response parsing (/api/ai/recommend)
   modules/orders/         Server-priced checkout, quotes, buyer orders, downloads and idempotent payment transitions
   modules/payments/       Stripe raw-body webhook handler and success-page confirmation
   modules/reviews/        Public verified reviews + buyer verified-purchase review CRUD
@@ -260,6 +299,7 @@ src/
   scripts/seed-admin.ts   Initial admin creation/promotion script
   tests/payments.test.ts  Checkout/pricing/Stripe verification/idempotency/download access tests
   tests/dashboard.test.ts Commission/monthly helpers and dashboard validation schema tests
+  tests/phase7.test.ts    AI recommendation parsing, keyword extraction, wishlist and comparison validation tests
   types/express.d.ts      Express Request.user augmentation
 ```
 
