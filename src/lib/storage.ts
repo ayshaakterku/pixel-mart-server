@@ -85,10 +85,21 @@ export async function getProductFileInfo(
   };
 }
 
-/** Short-lived signed download URL for a private product file. */
-export async function createProductFileDownloadUrl(fileKey: string, expiresInSeconds = 120) {
+/**
+ * Short-lived signed download URL for a private product file.
+ * When a file name is supplied Supabase serves the object as an attachment.
+ */
+export async function createProductFileDownloadUrl(
+  fileKey: string,
+  expiresInSeconds = 120,
+  downloadFileName?: string,
+) {
   const storage = getStorageClient();
-  const { data, error } = await storage.createSignedUrl(fileKey, expiresInSeconds);
+  const { data, error } = await storage.createSignedUrl(
+    fileKey,
+    expiresInSeconds,
+    downloadFileName ? { download: downloadFileName } : undefined,
+  );
   if (error || !data) {
     throw new ApiError(502, error?.message ?? "Could not create a download link.");
   }

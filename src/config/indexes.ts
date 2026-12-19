@@ -22,6 +22,7 @@ async function createIndexes(): Promise<void> {
   const categories = db.collection("categories");
   const reviews = db.collection("reviews");
   const sellerApplications = db.collection("sellerApplications");
+  const orders = db.collection("orders");
 
   await Promise.all([
     // Users
@@ -34,10 +35,21 @@ async function createIndexes(): Promise<void> {
     // Reviews: verified listing per product, one review per buyer per product.
     reviews.createIndex({ productId: 1, isDeleted: 1, createdAt: -1 }),
     reviews.createIndex({ createdAt: -1 }),
+    reviews.createIndex({ buyerId: 1, isDeleted: 1, createdAt: -1 }),
     reviews.createIndex(
       { productId: 1, buyerId: 1 },
       { name: "one_review_per_buyer_product", unique: true },
     ),
+
+    // Orders: buyer history, payment/status lookups and unique identifiers.
+    orders.createIndex({ orderId: 1 }, { unique: true }),
+    orders.createIndex({ "payment.transactionId": 1 }, { unique: true }),
+    orders.createIndex({ "payment.stripeSessionId": 1 }),
+    orders.createIndex({ buyerId: 1, createdAt: -1 }),
+    orders.createIndex({ buyerId: 1, orderStatus: 1, createdAt: -1 }),
+    orders.createIndex({ orderStatus: 1, createdAt: -1 }),
+    orders.createIndex({ createdAt: -1 }),
+    orders.createIndex({ "items.productId": 1, buyerId: 1, orderStatus: 1 }),
 
     // Categories
     categories.createIndex({ slug: 1 }, { unique: true }),
