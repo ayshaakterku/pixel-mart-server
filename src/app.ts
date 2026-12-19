@@ -16,6 +16,10 @@ import { homeRouter } from "./modules/home/home.routes.js";
 import { adminProductsRouter } from "./modules/products/adminProduct.routes.js";
 import { publicProductsRouter } from "./modules/products/publicProduct.routes.js";
 import { sellerProductsRouter } from "./modules/products/sellerProduct.routes.js";
+import { ordersRouter } from "./modules/orders/order.routes.js";
+import { stripeWebhook } from "./modules/payments/payment.controller.js";
+import { paymentsRouter } from "./modules/payments/payment.routes.js";
+import { reviewsRouter } from "./modules/reviews/review.routes.js";
 import {
   adminSellerApplicationsRouter,
   sellerApplicationsRouter,
@@ -40,6 +44,14 @@ export function createApp() {
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
       allowedHeaders: ["Content-Type", "Authorization"],
     }),
+  );
+
+  // Stripe webhooks require the raw request body for signature verification,
+  // so this route must be mounted before express.json().
+  app.post(
+    "/api/payments/stripe/webhook",
+    express.raw({ type: "application/json", limit: "1mb" }),
+    stripeWebhook,
   );
 
   // Better Auth must be mounted before express.json(): it needs the raw body.
@@ -77,6 +89,9 @@ export function createApp() {
   app.use("/api/products", publicProductsRouter);
   app.use("/api/seller/products", sellerProductsRouter);
   app.use("/api/admin/products", adminProductsRouter);
+  app.use("/api/orders", ordersRouter);
+  app.use("/api/payments", paymentsRouter);
+  app.use("/api/reviews", reviewsRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

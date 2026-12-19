@@ -26,6 +26,7 @@ export type ReviewProductDoc = {
   name?: string;
   slug?: string;
   status?: string;
+  thumbnail?: string;
 };
 
 export type ReviewWithRefs = Review & {
@@ -71,6 +72,76 @@ export function toPublicReview(doc: ReviewWithRefs): PublicReview {
     updatedAt: doc.updatedAt.toISOString(),
   };
 }
+
+export type MyReviewProductRef = {
+  id: string;
+  name: string;
+  slug: string;
+  thumbnail: string;
+};
+
+export type MyReview = {
+  id: string;
+  productId: string;
+  product: MyReviewProductRef | null;
+  orderId: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type MyReviewAggregateDoc = Review & {
+  productDoc?: {
+    _id?: unknown;
+    name?: string;
+    slug?: string;
+    thumbnail?: string;
+  } | null;
+};
+
+export function toMyReview(
+  doc: Review,
+  product?: { _id?: unknown; name?: string; slug?: string; thumbnail?: string } | null,
+): MyReview {
+  const productId = doc.productId.toHexString();
+  return {
+    id: doc._id.toHexString(),
+    productId,
+    product:
+      product && product.name && product.slug
+        ? {
+            id: product._id != null ? String(product._id) : productId,
+            name: product.name,
+            slug: product.slug,
+            thumbnail: product.thumbnail ?? "",
+          }
+        : null,
+    orderId: String(doc.orderId),
+    rating: doc.rating,
+    comment: doc.comment,
+    createdAt: doc.createdAt.toISOString(),
+    updatedAt: doc.updatedAt.toISOString(),
+  };
+}
+
+export type EligibleReviewProduct = {
+  productId: string;
+  name: string;
+  slug: string;
+  thumbnail: string;
+  price: number;
+  orderId: string;
+  purchasedAt: string;
+};
+
+export type ReviewEligibility = {
+  canReview: boolean;
+  hasPurchased: boolean;
+  hasReview: boolean;
+  review: MyReview | null;
+  reason: string | null;
+};
 
 export const reviewBuyerLookupStages = [
   {
