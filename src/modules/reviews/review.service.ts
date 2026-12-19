@@ -119,7 +119,7 @@ export async function listLatestReviews(limit: number): Promise<PublicReview[]> 
 }
 
 /** Recompute a product's rating from non-deleted reviews. */
-async function recalculateProductRating(productId: ObjectId): Promise<void> {
+export async function recalculateProductRating(productId: ObjectId): Promise<void> {
   const collection = await reviewsCollection();
   const [stats] = await collection
     .aggregate<{ avg: number | null; count: number }>([

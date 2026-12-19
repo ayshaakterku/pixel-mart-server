@@ -113,6 +113,19 @@ export async function updateUserRole(id: string, role: UserRole): Promise<AppUse
   );
 }
 
+/** Change a user's account status (admin block/unblock only). */
+export async function updateUserStatus(
+  id: string,
+  status: "active" | "blocked",
+): Promise<AppUser | null> {
+  const users = await usersCollection();
+  return users.findOneAndUpdate(
+    { _id: id },
+    { $set: { status, updatedAt: new Date() } },
+    { returnDocument: "after" },
+  );
+}
+
 export async function updateUserProfile(
   id: string,
   patch: Partial<Pick<AppUser, "name" | "image" | "phone" | "bio">>,
