@@ -136,7 +136,7 @@ Shared shell: dark ink sidebar (collapsible on mobile with sheet), top bar with 
 
 - `GET /health`
 - `/auth/*` Better Auth handler
-- `GET /products` (public, approved only, search/filter/sort/pagination), `GET /products/:idOrSlug` (approved only), `GET /products/compare`, `GET /products/:id/reviews`
+- `GET /products` (public, approved only, search by product text or creator name, filter/sort/pagination), `GET /products/:idOrSlug` (approved only), `GET /products/:idOrSlug/reviews` (public verified reviews), `GET /products/compare`
 - `GET /seller/products` (seller owner, paginated), `POST /seller/products` (seller owner, saved as pending), `GET /seller/products/:id`, `PATCH /seller/products/:id` (major edits resubmit to pending), `POST /seller/products/:id/archive`, `DELETE /seller/products/:id`
 - `POST /uploads/image` (imgBB proxy for profile/catalog images), `POST /uploads/product-file/sign` (seller only: returns a signed direct-upload URL and storage key for the private bucket)
 - `POST /reviews`, `PATCH /reviews/:id`, `DELETE /reviews/:id`
@@ -145,7 +145,8 @@ Shared shell: dark ink sidebar (collapsible on mobile with sheet), top bar with 
 - Admin seller review: `GET /admin/seller-applications`, `PATCH /admin/seller-applications/:id/approve`, `PATCH /admin/seller-applications/:id/reject`
 - Admin product moderation: `GET /admin/products`, `GET /admin/products/:id`, `PATCH /admin/products/:id/approve`, `PATCH /admin/products/:id/reject` (reason required), `PATCH /admin/products/:id/archive`, `DELETE /admin/products/:id`
 - `POST /orders/checkout`, `GET /orders/mine`, `GET /orders/:id`, `POST /orders/:orderId/products/:productId/download-url`, Stripe webhook `POST /payments/stripe/webhook`, session confirmation `POST /payments/stripe/confirm`
-- `GET /home` or dedicated public endpoints for home sections
+- `GET /home` (implemented: aggregated Home overview)
+- `GET /creators/:id` (implemented: public active creator profile + approved products)
 - `/wishlist` toggle/list
 - `POST /ai/recommend`
 - Admin: `/admin/stats`, `/admin/users`, `/admin/sellers`, `/admin/products`, `/admin/orders`, `/admin/payments`, `/admin/reviews`, `/admin/categories`
