@@ -36,6 +36,7 @@ async function createIndexes(): Promise<void> {
     reviews.createIndex({ productId: 1, isDeleted: 1, createdAt: -1 }),
     reviews.createIndex({ createdAt: -1 }),
     reviews.createIndex({ buyerId: 1, isDeleted: 1, createdAt: -1 }),
+    reviews.createIndex({ isDeleted: 1, createdAt: -1 }),
     reviews.createIndex(
       { productId: 1, buyerId: 1 },
       { name: "one_review_per_buyer_product", unique: true },
@@ -49,7 +50,9 @@ async function createIndexes(): Promise<void> {
     orders.createIndex({ buyerId: 1, orderStatus: 1, createdAt: -1 }),
     orders.createIndex({ orderStatus: 1, createdAt: -1 }),
     orders.createIndex({ createdAt: -1 }),
+    orders.createIndex({ paidAt: -1 }),
     orders.createIndex({ "items.productId": 1, buyerId: 1, orderStatus: 1 }),
+    orders.createIndex({ "items.sellerId": 1, orderStatus: 1, paidAt: -1 }),
 
     // Categories
     categories.createIndex({ slug: 1 }, { unique: true }),

@@ -10,6 +10,9 @@ import {
   adminCategoriesRouter,
   categoriesRouter,
 } from "./modules/categories/category.routes.js";
+import { adminRouter } from "./modules/admin/admin.routes.js";
+import { buyerRouter } from "./modules/buyer/buyer.routes.js";
+import { sellerRouter } from "./modules/seller/seller.routes.js";
 import { healthRouter } from "./modules/health/health.routes.js";
 import { creatorsRouter } from "./modules/creators/creator.routes.js";
 import { homeRouter } from "./modules/home/home.routes.js";
@@ -92,6 +95,12 @@ export function createApp() {
   app.use("/api/orders", ordersRouter);
   app.use("/api/payments", paymentsRouter);
   app.use("/api/reviews", reviewsRouter);
+
+  // Role-scoped dashboard APIs (buyer, seller, admin). Mounted after the
+  // existing role routers so more specific prefixes keep their own guards.
+  app.use("/api/buyer", buyerRouter);
+  app.use("/api/seller", sellerRouter);
+  app.use("/api/admin", adminRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
