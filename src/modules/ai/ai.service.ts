@@ -322,7 +322,7 @@ function isTimeoutError(error: unknown): boolean {
 export async function requestChatCompletion(messages: ChatMessage[]): Promise<string> {
   if (!env.AI_API_KEY) {
     throw ApiError.serviceUnavailable(
-      "AI recommendations are not configured yet. Add AI_API_KEY to the server environment to enable the AI Finder.",
+      "AI recommendations aren't available right now. Please try again later or browse Explore for matching products.",
     );
   }
 
@@ -392,7 +392,7 @@ export async function requestChatCompletion(messages: ChatMessage[]): Promise<st
 export async function getAiRecommendations(query: string): Promise<AiRecommendResponse> {
   if (!env.AI_API_KEY) {
     throw ApiError.serviceUnavailable(
-      "AI recommendations are not configured yet. Add AI_API_KEY to the server environment to enable the AI Finder.",
+      "AI recommendations aren't available right now. Please try again later or browse Explore for matching products.",
     );
   }
 
