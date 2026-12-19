@@ -20,14 +20,24 @@ async function createIndexes(): Promise<void> {
   const db = await getDb();
   const products = db.collection("products");
   const categories = db.collection("categories");
+  const reviews = db.collection("reviews");
   const sellerApplications = db.collection("sellerApplications");
 
   await Promise.all([
     // Users
     db.collection("users").createIndex({ email: 1 }, { unique: true }),
     db.collection("users").createIndex({ role: 1 }),
+    db.collection("users").createIndex({ role: 1, status: 1 }),
     db.collection("users").createIndex({ status: 1 }),
     db.collection("users").createIndex({ createdAt: -1 }),
+
+    // Reviews: verified listing per product, one review per buyer per product.
+    reviews.createIndex({ productId: 1, isDeleted: 1, createdAt: -1 }),
+    reviews.createIndex({ createdAt: -1 }),
+    reviews.createIndex(
+      { productId: 1, buyerId: 1 },
+      { name: "one_review_per_buyer_product", unique: true },
+    ),
 
     // Categories
     categories.createIndex({ slug: 1 }, { unique: true }),
@@ -52,7 +62,9 @@ async function createIndexes(): Promise<void> {
     products.createIndex({ status: 1, price: 1 }),
     products.createIndex({ status: 1, discountPrice: 1 }),
     products.createIndex({ status: 1, totalSales: -1 }),
+    products.createIndex({ status: 1, ratingAvg: -1, ratingCount: -1 }),
     products.createIndex({ sellerId: 1, status: 1, createdAt: -1 }),
+    products.createIndex({ status: 1, sellerId: 1 }),
     products.createIndex({ createdAt: -1 }),
     products.createIndex(
       { name: "text", shortDescription: "text", description: "text", tags: "text" },
