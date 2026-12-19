@@ -11,6 +11,8 @@ import {
   categoriesRouter,
 } from "./modules/categories/category.routes.js";
 import { healthRouter } from "./modules/health/health.routes.js";
+import { creatorsRouter } from "./modules/creators/creator.routes.js";
+import { homeRouter } from "./modules/home/home.routes.js";
 import { adminProductsRouter } from "./modules/products/adminProduct.routes.js";
 import { publicProductsRouter } from "./modules/products/publicProduct.routes.js";
 import { sellerProductsRouter } from "./modules/products/sellerProduct.routes.js";
@@ -70,6 +72,8 @@ export function createApp() {
   app.use("/api/admin/categories", adminCategoriesRouter);
   app.use("/api/seller-applications", sellerApplicationsRouter);
   app.use("/api/admin/seller-applications", adminSellerApplicationsRouter);
+  app.use("/api/home", homeRouter);
+  app.use("/api/creators", creatorsRouter);
   app.use("/api/products", publicProductsRouter);
   app.use("/api/seller/products", sellerProductsRouter);
   app.use("/api/admin/products", adminProductsRouter);

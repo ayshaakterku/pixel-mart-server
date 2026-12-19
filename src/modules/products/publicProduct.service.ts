@@ -18,6 +18,25 @@ async function productsCollection() {
   return db.collection<Product>("products");
 }
 
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Resolve active sellers whose display name matches the search term. */
+async function findSellerIdsByName(term: string): Promise<string[]> {
+  const db = await getDb();
+  const sellers = await db
+    .collection("users")
+    .find(
+      { role: "seller", status: "active", name: { $regex: escapeRegex(term), $options: "i" } },
+      { projection: { _id: 1 } },
+    )
+    .limit(50)
+    .toArray();
+
+  return sellers.map((seller) => String(seller._id));
+}
+
 function sortStage(sort: PublicProductsQuery["sort"]): Document {
   switch (sort) {
     case "price_asc":
@@ -51,7 +70,15 @@ export async function listPublicProducts(query: PublicProductsQuery): Promise<{
 
   const firstMatch: Document = { status: "approved" };
   if (categoryId) firstMatch.categoryId = categoryId;
-  if (query.q) firstMatch.$text = { $search: query.q };
+  if (query.q) {
+    const sellerIds = await findSellerIdsByName(query.q);
+    if (sellerIds.length > 0) {
+      // Match product text (name, description, tags) or the creator's storefront name.
+      firstMatch.$or = [{ $text: { $search: query.q } }, { sellerId: { $in: sellerIds } }];
+    } else {
+      firstMatch.$text = { $search: query.q };
+    }
+  }
 
   const pipeline: Document[] = [{ $match: firstMatch }];
 
