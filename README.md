@@ -14,7 +14,8 @@
 - MongoDB collections: `users`, `sellerApplications`, `categories`, `products`, `orders`, `reviews` (Better Auth owns its own collections)
 - Indexed queries and aggregation pipelines for storefront search/filter/sort/pagination and every dashboard statistic
 - Seller applications with admin approval, product moderation with rejection reasons
-- Stripe test-mode payments initiated and validated server-side (hosted Checkout + signed webhooks), with idempotent paid-state transitions
+- Stripe test-mode hosted Checkout initiated by Express: strict product-ID checkout payloads, database-only pricing, signed webhooks with re-fetched session verification, idempotent paid transitions and short-lived signed downloads
+- Verified-purchase reviews: only buyers with a paid order can review; one per buyer per product, editable/deletable by the author, with product ratings recomputed from non-deleted reviews
 - Supabase Storage private bucket with signed upload/download URLs for product files
 - AI product recommendations through a server-only LLM API key with rate limiting and timeouts
 - Storefront helpers: wishlist toggle/list and product comparison
@@ -31,9 +32,10 @@
 | `cors`, `helmet`, `cookie-parser` | CORS for the exact client origin, security headers, cookies |
 | `express-rate-limit` | Rate limiting (AI endpoint and auth-sensitive routes) |
 | `dotenv` | Local env loading |
+| `stripe` | Stripe Node SDK: hosted Checkout Sessions, session re-fetch and webhook signature verification |
 | `eslint`, `typescript-eslint`, `@eslint/js` | Linting |
 
-Additional SDK packages: `@supabase/supabase-js` (signed storage URLs); `stripe` and the LLM client are added with the payment and AI phases.
+Other SDK packages: `@supabase/supabase-js` (signed private storage URLs). The LLM client for AI recommendations is added with the AI phase.
 
 ## Getting started
 
@@ -75,6 +77,7 @@ Never commit `.env` files. Use `.env.example` as the template.
 | `npm run start` | Run the compiled server |
 | `npm run typecheck` | TypeScript check without emit |
 | `npm run lint` | ESLint |
+| `npm test` | Unit tests for checkout validation, server pricing, Stripe verification, idempotent webhooks and download access |
 | `npm run seed:admin` | Create/promote the initial admin from `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` |
 
 ## Response format
@@ -127,6 +130,53 @@ Errors use `{ "success": false, "message": "...", "errors": [...] }` with 400 va
 
 **Private product file flow:** the browser asks `POST /api/uploads/product-file/sign` with `{ fileName, fileSize }`. Express validates the extension/size, generates `products/<sellerId>/<uuid>.<ext>` and returns a Supabase signed upload URL. The browser uploads the bytes directly to Supabase Storage (never through Express/Vercel), then sends only the `fileKey` with product create/update. Express checks the key belongs to the seller's folder and verifies the object via Supabase metadata before storing the product; `fileKey` is never included in API responses. Products with sales cannot be deleted by sellers so order history stays intact.
 
+## Checkout, Stripe payments and secure downloads
+
+All checkout and payment routes require an active **buyer** Bearer JWT (`verifyToken` + `verifyBuyer`). Blocked accounts and other roles receive 403.
+
+| Endpoint | Auth | Purpose |
+| --- | --- | --- |
+| `POST /api/orders/quote` | buyer | Server-validated order summary for the checkout page. Body is strictly `{ productIds }`; rejected if a product is missing/unapproved/own/already owned |
+| `POST /api/orders/checkout` | buyer | Recalculates prices from MongoDB, creates a `pending` order with unique `orderId` and `payment.transactionId`, creates a hosted Stripe Checkout Session and returns `{ order, checkoutUrl }` |
+| `GET /api/orders/mine` | buyer | Buyer's own orders, newest first (`status`, `page`, `limit`), paginated |
+| `GET /api/orders/:orderId` | buyer | One own order; 403 for another buyer's order |
+| `POST /api/orders/:orderId/cancel` | buyer | Cancels a pending order when the buyer abandons hosted Checkout; expires the Stripe session and returns `cancelled`. If Stripe already shows the session paid, the order is fulfilled instead |
+| `POST /api/orders/:orderId/products/:productId/download-url` | buyer | Returns a short-lived (120s) Supabase signed download URL only for the owning buyer, a paid order and a product in that order |
+| `POST /api/payments/stripe/webhook` | Stripe signature | Raw-body webhook (mounted before `express.json()`); verifies `Stripe-Signature`, re-fetches the Checkout Session, validates it against the order, then marks paid idempotently |
+| `POST /api/payments/stripe/confirm` | buyer | Success-page verification: re-fetches the stored Stripe session for a pending own order and marks it paid if Stripe says paid (idempotent) |
+
+**Payment flow**
+
+1. Cart is stored client-side as product IDs. The server never trusts client prices, totals or user IDs. `POST /api/orders/checkout` accepts only `{ productIds }` (strict Zod schema rejects any extra price/total fields with 400).
+2. The server loads every product from MongoDB, requires `status: "approved"`, rejects the buyer's own products and products already owned in a paid order, and computes integer-cent `subtotal`, `discount` and `total` from database prices.
+3. A `pending` order is inserted with a unique `orderId` (`PM-YYYYMMDD-XXXXXXXXXX`) and unique `payment.transactionId`, then a Stripe Checkout Session is created with line items derived from the verified prices, `client_reference_id: orderId`, metadata `{ orderId, transactionId, buyerId }`, `success_url` = `${CLIENT_URL}/payment/success?orderId=...&session_id={CHECKOUT_SESSION_ID}` and `cancel_url` = `${CLIENT_URL}/payment/cancelled?...`. Stripe's hosted page redirects the browser back to the client result page.
+4. When Stripe calls the Express webhook, the handler verifies the signature with `STRIPE_WEBHOOK_SECRET` on the raw request body, then **re-fetches** the session with `stripe.checkout.sessions.retrieve(sessionId)` and checks: order exists, session id matches the stored session, `mode === "payment"`, `payment_status === "paid"`, `amount_total === order.total`, `currency === "usd"`, `client_reference_id` and all metadata fields match. Any mismatch returns 400 and never marks paid.
+5. Marking paid is an atomic guarded `findOneAndUpdate({ orderId, orderStatus: { $ne: "paid" } }, ...)`. Only the request that wins the transition increments `totalSales` on each purchased product via `bulkWrite`; duplicate webhook deliveries or repeated confirmation polls return `alreadyPaid` and never increment sales twice. Order totals are also re-checked for integrity before transitions.
+6. The client result pages (`/payment/success`, `/payment/failed`, `/payment/cancelled` on the Next.js app) fetch/confirm the order. Failed or cancelled checkouts leave the order non-paid and never unlock downloads.
+7. Downloads require a paid order owned by the requesting buyer and a product present in that order; the server then issues a 120-second Supabase signed URL with an attachment filename. `fileKey` is never exposed in any response.
+
+**Stripe local setup (test mode):**
+
+- Set `STRIPE_SECRET_KEY=sk_test_...` and `STRIPE_WEBHOOK_SECRET=whsec_...` in `server/.env` (never committed).
+- Forward webhooks to Express: `stripe listen --forward-to localhost:5000/api/payments/stripe/webhook`, and copy the CLI's `whsec_...` into `STRIPE_WEBHOOK_SECRET`.
+- In deployed environments create a Stripe webhook endpoint at `<SERVER_URL>/api/payments/stripe/webhook` subscribed to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and `checkout.session.expired`.
+- Use Stripe test card `4242 4242 4242 4242` with any future expiry and CVC. Without Stripe keys, checkout endpoints return a clear 503 "not configured" error.
+
+## Verified-purchase reviews
+
+Reviews are only accepted from active buyers with a paid order containing the product; sellers cannot review their own products, and the unique `(productId, buyerId)` index enforces one review per buyer per product.
+
+| Endpoint | Auth | Purpose |
+| --- | --- | --- |
+| `POST /api/reviews` | buyer | Create a review `{ productId, rating 1-5, comment }` for a paid product |
+| `GET /api/reviews/me` | buyer | Paginated list of the buyer's own active reviews with product details |
+| `GET /api/reviews/eligible` | buyer | Paid products the buyer can still review (no existing review) |
+| `GET /api/reviews/eligibility?productId=` | buyer | Review panel state for one product: `canReview`, `hasPurchased`, `hasReview`, own `review` and a human-readable reason |
+| `PATCH /api/reviews/:id` | buyer (owner) | Edit own review rating/comment; 403 for another buyer |
+| `DELETE /api/reviews/:id` | buyer (owner) | Delete own review; 403 for another buyer |
+
+Public verified reviews remain at `GET /api/products/:idOrSlug/reviews` (non-deleted reviews only). Every create, update or delete recomputes the product's `ratingAvg` and `ratingCount` from non-deleted reviews. Admin moderation (soft delete with required reason) arrives with the admin dashboard phase; the `reviews` documents already carry `isDeleted`, `moderationReason`, `moderatedBy` and `moderatedAt` fields.
+
 Create the first admin with `npm run seed:admin` after configuring `ADMIN_*` and MongoDB. The script creates the Better Auth user if needed and promotes its profile to active admin.
 
 ## Project structure
@@ -148,19 +198,23 @@ src/
   lib/pagination.ts       Shared page/limit query validators
   lib/slugify.ts          Slug generator and regex escaping
   lib/storage.ts          Supabase Storage signed upload, metadata, signed download and cleanup
+  lib/stripe.ts           Lazy Stripe server client and webhook secret guards
   middlewares/            errorHandler, notFound, validate, verifyToken (+ role guards)
   modules/auth/           Better Auth instance + Node handler
   modules/users/          Profile service, types, validation, /api/users/me routes
   modules/categories/     Category types, validation, service, controller, public and admin routes
   modules/sellerApplications/ Buyer application + admin review routes and workflow
   modules/products/       Seller lifecycle, public catalog queries, admin moderation
-  modules/reviews/        Public verified review listing (create/update/delete in Phase 5)
+  modules/orders/         Server-priced checkout, quotes, buyer orders, downloads and idempotent payment transitions
+  modules/payments/       Stripe raw-body webhook handler and success-page confirmation
+  modules/reviews/        Public verified reviews + buyer verified-purchase review CRUD
   modules/creators/       Public creator profiles and featured creator aggregation
   modules/home/           Aggregated Home overview (featured, trending, recent, creators, reviews)
   modules/uploads/        imgBB proxy + signed seller product-file upload endpoint
   modules/health/         Health route (modular pattern example)
   modules/<name>/         routes, controller, service, validation per domain
   scripts/seed-admin.ts   Initial admin creation/promotion script
+  tests/payments.test.ts  Checkout/pricing/Stripe verification/idempotency/download access tests
   types/express.d.ts      Express Request.user augmentation
 ```
 
