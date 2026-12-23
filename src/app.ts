@@ -2,7 +2,7 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
-import { env } from "./config/env.js";
+import { clientOrigin } from "./config/auth.js";
 import { errorHandler } from "./middlewares/errorHandler.js";
 import { notFoundHandler } from "./middlewares/notFound.js";
 import { getAuthNodeHandler } from "./modules/auth/auth.js";
@@ -41,10 +41,11 @@ export function createApp() {
 
   app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 
-  // Exact client origin with credentials (never wildcard).
+  // Exact client origin with credentials (never wildcard). A trailing slash in
+  // CLIENT_URL is stripped so a browser Origin header still matches exactly.
   app.use(
     cors({
-      origin: env.CLIENT_URL,
+      origin: clientOrigin,
       credentials: true,
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
       allowedHeaders: ["Content-Type", "Authorization"],
