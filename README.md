@@ -2,7 +2,7 @@
 
 **PixelMart** is a multi-vendor digital product marketplace for independent creators to sell downloadable digital goods (templates, UI kits, source code, graphics, e-books, presentation decks). This repository contains the **Express + TypeScript + MongoDB REST API**.
 
-- **Live API:** _To be added after deployment (replace with the production Vercel URL; health check at `/api/health`)_
+- **Live API:** https://pixelmart-server-ten.vercel.app (health check: `/api/health`)
 - **Client repository:** `../client` (Next.js App Router)
 - **Design/feature docs:** `docs/features.md`, `docs/design.md`
 
