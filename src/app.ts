@@ -1,7 +1,7 @@
 import cookieParser from "cookie-parser";
 import cors from "cors";
-import express from "express";
-import helmet from "helmet";
+import express, { type RequestHandler } from "express";
+import * as helmetModule from "helmet";
 import { clientOrigin } from "./config/auth.js";
 import { errorHandler } from "./middlewares/errorHandler.js";
 import { notFoundHandler } from "./middlewares/notFound.js";
@@ -31,6 +31,22 @@ import {
 import { uploadsRouter } from "./modules/uploads/uploads.routes.js";
 import { usersRouter } from "./modules/users/user.routes.js";
 import { wishlistRouter } from "./modules/wishlist/wishlist.routes.js";
+
+type HelmetMiddleware = RequestHandler;
+type HelmetFactory = (options?: {
+  crossOriginResourcePolicy?: { policy?: string };
+}) => HelmetMiddleware;
+
+// Helmet ships ESM/CJS builds with different export shapes. Resolve the
+// callable at runtime instead of relying on a default import, so Node ESM and
+// Vercel's serverless bundler both get the middleware factory.
+const helmetExport = helmetModule as unknown as
+  | HelmetFactory
+  | { default?: HelmetFactory };
+const helmet: HelmetFactory =
+  typeof helmetExport === "function"
+    ? helmetExport
+    : (helmetExport.default ?? (helmetExport as unknown as HelmetFactory));
 
 export function createApp() {
   const app = express();
