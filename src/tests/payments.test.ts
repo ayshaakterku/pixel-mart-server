@@ -14,6 +14,7 @@ import {
 } from "../modules/orders/order.payments.js";
 import { checkoutOrderSchema } from "../modules/orders/order.validation.js";
 import type { OrderItem } from "../modules/orders/order.types.js";
+import { buildClientPaymentResultPath } from "../modules/payments/payment.service.js";
 
 const BUYER_ID = "buyer-1";
 const ORDER_ID = "PM-20260101-ABCDEF0123";
@@ -160,6 +161,21 @@ function createFakeStore(initial: OrderDocLike) {
     getIncrementCalls: () => incrementCalls,
   };
 }
+
+describe("Stripe return redirect paths", () => {
+  it("builds safe success/failed client paths with encoded order ids", () => {
+    assert.equal(
+      buildClientPaymentResultPath("success", ORDER_ID),
+      `/payment/success?orderId=${encodeURIComponent(ORDER_ID)}`,
+    );
+    assert.equal(buildClientPaymentResultPath("failed", ORDER_ID), `/payment/failed?orderId=${encodeURIComponent(ORDER_ID)}`);
+    assert.equal(buildClientPaymentResultPath("failed"), "/payment/failed");
+    assert.equal(
+      buildClientPaymentResultPath("success", "PM-20260101-ABC&next=//evil.example"),
+      "/payment/success?orderId=PM-20260101-ABC%26next%3D%2F%2Fevil.example",
+    );
+  });
+});
 
 describe("checkout payload validation", () => {
   it("accepts only productIds and rejects tampered price/total fields", () => {

@@ -13,6 +13,17 @@ export type WebhookResult = {
   reason?: string;
 };
 
+export type StripeReturnOutcome = "success" | "failed";
+
+/** Client result path used after Express verifies a Stripe Checkout return. */
+export function buildClientPaymentResultPath(
+  outcome: StripeReturnOutcome,
+  orderId?: string | null,
+): string {
+  const path = outcome === "success" ? "/payment/success" : "/payment/failed";
+  return orderId ? `${path}?orderId=${encodeURIComponent(orderId)}` : path;
+}
+
 function sessionFromEvent(event: Stripe.Event): Stripe.Checkout.Session | null {
   const object = event.data?.object as Stripe.Checkout.Session | undefined;
   if (!object || typeof object !== "object") return null;

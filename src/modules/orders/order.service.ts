@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { ObjectId, type Collection } from "mongodb";
 import { getDb } from "../../config/db.js";
-import { env } from "../../config/env.js";
+import { clientOrigin, serverBaseUrl } from "../../config/auth.js";
 import { ApiError } from "../../lib/apiError.js";
 import { toObjectId } from "../../lib/objectId.js";
 import { createProductFileDownloadUrl } from "../../lib/storage.js";
@@ -281,9 +281,8 @@ export async function createOrderCheckout(
 
   const orderId = orderDoc.orderId;
   const transactionId = orderDoc.payment.transactionId;
-  const clientBase = env.CLIENT_URL.replace(/\/+$/, "");
-  const successUrl = `${clientBase}/payment/success?orderId=${encodeURIComponent(orderId)}&session_id={CHECKOUT_SESSION_ID}`;
-  const cancelUrl = `${clientBase}/payment/cancelled?orderId=${encodeURIComponent(orderId)}&session_id={CHECKOUT_SESSION_ID}`;
+  const successUrl = `${serverBaseUrl}/api/payments/stripe/return?orderId=${encodeURIComponent(orderId)}&session_id={CHECKOUT_SESSION_ID}`;
+  const cancelUrl = `${clientOrigin}/payment/cancelled?orderId=${encodeURIComponent(orderId)}&session_id={CHECKOUT_SESSION_ID}`;
 
   try {
     const stripe = getStripe();
