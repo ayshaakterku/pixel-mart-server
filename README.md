@@ -54,12 +54,12 @@ The API starts at http://localhost:5000. Health check: `GET /api/health`.
 | --- | --- | --- |
 | `NODE_ENV` | no | `development` / `production` / `test` |
 | `PORT` | no | Local port (default `5000`) |
-| `SERVER_URL` | yes | Public URL of this API. Used for the JWKS endpoint (and the Stripe webhook) |
-| `CLIENT_URL` | yes | Exact client origin allowed by CORS |
-| `MONGODB_URI` | yes | MongoDB Atlas connection string |
+| `SERVER_URL` | yes (production) | Public URL of this API. Used for the JWKS endpoint, Stripe webhook and Checkout return URL. Defaults to `http://localhost:5000` locally |
+| `CLIENT_URL` | yes (production) | Exact client origin allowed by CORS and used for Stripe cancel/result redirects. Defaults to `http://localhost:3000` locally |
+| `MONGODB_URI` | yes (production) | MongoDB Atlas connection string. No default; database-backed routes fail cleanly without it |
 | `MONGODB_DB_NAME` | no | Database name (default `pixelmart`) |
-| `BETTER_AUTH_SECRET` | yes | Long random secret for Better Auth (32+ characters) |
-| `BETTER_AUTH_URL` | yes | Public URL where Better Auth is reachable — the client origin, since `/api/auth/*` is proxied through Next.js (defaults to `CLIENT_URL`) |
+| `BETTER_AUTH_SECRET` | yes (production) | Long random secret for Better Auth (32+ characters). No default |
+| `BETTER_AUTH_URL` | no | Public URL where Better Auth is reachable — the client origin, since `/api/auth/*` is proxied through Next.js (defaults to `CLIENT_URL`) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google login | OAuth credentials; redirect URI `<BETTER_AUTH_URL>/api/auth/callback/google` |
 | `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | seed | Initial admin credentials read only by the seed script |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_BUCKET` | uploads | Supabase private storage bucket |
@@ -78,7 +78,7 @@ Never commit `.env` files. Use `.env.example` as the template.
 | `npm run start` | Run the compiled server |
 | `npm run typecheck` | TypeScript check without emit |
 | `npm run lint` | ESLint |
-| `npm test` | Unit tests for earnings/monthly dashboard helpers, dashboard validation, checkout validation, server pricing, Stripe verification, idempotent webhooks, download access, AI response parsing/validation, wishlist and comparison validation |
+| `npm test` | Unit tests for earnings/monthly dashboard helpers, dashboard validation, checkout validation, server pricing, Stripe verification, idempotent webhooks, Stripe return redirect paths, download access, AI response parsing/validation, wishlist and comparison validation |
 | `npm run seed:admin` | Create/promote the initial admin from `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` |
 
 ## Response format
@@ -144,24 +144,26 @@ All checkout and payment routes require an active **buyer** Bearer JWT (`verifyT
 | `POST /api/orders/:orderId/cancel` | buyer | Cancels a pending order when the buyer abandons hosted Checkout; expires the Stripe session and returns `cancelled`. If Stripe already shows the session paid, the order is fulfilled instead |
 | `POST /api/orders/:orderId/products/:productId/download-url` | buyer | Returns a short-lived (120s) Supabase signed download URL only for the owning buyer, a paid order and a product in that order |
 | `POST /api/payments/stripe/webhook` | Stripe signature | Raw-body webhook (mounted before `express.json()`); verifies `Stripe-Signature`, re-fetches the Checkout Session, validates it against the order, then marks paid idempotently |
+| `GET /api/payments/stripe/return` | Stripe redirect (verified via Stripe API) | Browser return URL after hosted Checkout: re-fetches the session, validates `orderId`/`session_id` against the stored order, marks paid idempotently when Stripe reports paid and responds with HTTP 303 to the client result page |
 | `POST /api/payments/stripe/confirm` | buyer | Success-page verification: re-fetches the stored Stripe session for a pending own order and marks it paid if Stripe says paid (idempotent) |
 
 **Payment flow**
 
 1. Cart is stored client-side as product IDs. The server never trusts client prices, totals or user IDs. `POST /api/orders/checkout` accepts only `{ productIds }` (strict Zod schema rejects any extra price/total fields with 400).
 2. The server loads every product from MongoDB, requires `status: "approved"`, rejects the buyer's own products and products already owned in a paid order, and computes integer-cent `subtotal`, `discount` and `total` from database prices.
-3. A `pending` order is inserted with a unique `orderId` (`PM-YYYYMMDD-XXXXXXXXXX`) and unique `payment.transactionId`, then a Stripe Checkout Session is created with line items derived from the verified prices, `client_reference_id: orderId`, metadata `{ orderId, transactionId, buyerId }`, `success_url` = `${CLIENT_URL}/payment/success?orderId=...&session_id={CHECKOUT_SESSION_ID}` and `cancel_url` = `${CLIENT_URL}/payment/cancelled?...`. Stripe's hosted page redirects the browser back to the client result page.
-4. When Stripe calls the Express webhook, the handler verifies the signature with `STRIPE_WEBHOOK_SECRET` on the raw request body, then **re-fetches** the session with `stripe.checkout.sessions.retrieve(sessionId)` and checks: order exists, session id matches the stored session, `mode === "payment"`, `payment_status === "paid"`, `amount_total === order.total`, `currency === "usd"`, `client_reference_id` and all metadata fields match. Any mismatch returns 400 and never marks paid.
-5. Marking paid is an atomic guarded `findOneAndUpdate({ orderId, orderStatus: { $ne: "paid" } }, ...)`. Only the request that wins the transition increments `totalSales` on each purchased product via `bulkWrite`; duplicate webhook deliveries or repeated confirmation polls return `alreadyPaid` and never increment sales twice. Order totals are also re-checked for integrity before transitions.
-6. The client result pages (`/payment/success`, `/payment/failed`, `/payment/cancelled` on the Next.js app) fetch/confirm the order. Failed or cancelled checkouts leave the order non-paid and never unlock downloads.
-7. Downloads require a paid order owned by the requesting buyer and a product present in that order; the server then issues a 120-second Supabase signed URL with an attachment filename. `fileKey` is never exposed in any response.
+3. A `pending` order is inserted with a unique `orderId` (`PM-YYYYMMDD-XXXXXXXXXX`) and unique `payment.transactionId`, then a Stripe Checkout Session is created with line items derived from the verified prices, `client_reference_id: orderId`, metadata `{ orderId, transactionId, buyerId }`, `success_url` = `${SERVER_URL}/api/payments/stripe/return?orderId=...&session_id={CHECKOUT_SESSION_ID}` and `cancel_url` = `${CLIENT_URL}/payment/cancelled?...`.
+4. When Stripe redirects the browser back to `GET /api/payments/stripe/return`, Express validates the query order id, loads the stored order, requires the `session_id` to match the stored Stripe session and **re-fetches** that session from Stripe (`stripe.checkout.sessions.retrieve`). It verifies the session against the order with the same amount/currency/metadata checks as the webhook, marks the order paid idempotently, increments `totalSales` at most once, then replies with HTTP **303** to `${CLIENT_URL}/payment/success?orderId=...` (or `303` to `/payment/failed` for an invalid, expired or failed return). Unsettled async payments are sent to the client success page, which polls the confirm endpoint.
+5. When Stripe calls the Express webhook, the handler verifies the signature with `STRIPE_WEBHOOK_SECRET` on the raw request body, then **re-fetches** the session with `stripe.checkout.sessions.retrieve(sessionId)` and checks: order exists, session id matches the stored session, `mode === "payment"`, `payment_status === "paid"`, `amount_total === order.total`, `currency === "usd"`, `client_reference_id` and all metadata fields match. Any mismatch returns 400 and never marks paid.
+6. Marking paid is an atomic guarded `findOneAndUpdate({ orderId, orderStatus: { $ne: "paid" } }, ...)`. Only the request that wins the transition increments `totalSales` on each purchased product via `bulkWrite`; duplicate webhook deliveries, return redirects or repeated confirmation polls return `alreadyPaid` and never increment sales twice. Order totals are also re-checked for integrity before transitions.
+7. The client result pages (`/payment/success`, `/payment/failed`, `/payment/cancelled` on the Next.js app) fetch/confirm the order. The failed page only reloads the order; the cancelled page calls the buyer cancel endpoint. Failed or cancelled checkouts leave the order non-paid and never unlock downloads.
+8. Downloads require a paid order owned by the requesting buyer and a product present in that order; the server then issues a 120-second Supabase signed URL with an attachment filename. `fileKey` is never exposed in any response.
 
 **Stripe local setup (test mode):**
 
 - Set `STRIPE_SECRET_KEY=sk_test_...` and `STRIPE_WEBHOOK_SECRET=whsec_...` in `server/.env` (never committed).
 - Forward webhooks to Express: `stripe listen --forward-to localhost:5000/api/payments/stripe/webhook`, and copy the CLI's `whsec_...` into `STRIPE_WEBHOOK_SECRET`.
 - In deployed environments create a Stripe webhook endpoint at `<SERVER_URL>/api/payments/stripe/webhook` subscribed to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and `checkout.session.expired`.
-- Use Stripe test card `4242 4242 4242 4242` with any future expiry and CVC. Without Stripe keys, checkout endpoints return a clear 503 "not configured" error.
+- Use Stripe test card `4242 4242 4242 4242` with any future expiry and CVC. Without Stripe keys, checkout endpoints return a clear 503 "not configured" error. Locally, `SERVER_URL=http://localhost:5000` lets Stripe redirect back to the Express return route on the same machine; use a tunnel URL for `SERVER_URL` when testing with a remote browser.
 
 ## Verified-purchase reviews
 
@@ -316,7 +318,7 @@ src/
    - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_BUCKET` (private bucket)
    - `IMGBB_API_KEY` (optional profile image uploads), `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`
 4. **Deploy**, then verify `GET https://<server-url>/api/health` returns `{ success: true }` and `GET https://<server-url>/api/auth/jwks` returns a key set. If landing on any route returns 404/504, confirm the project root is `server/` and `vercel.json` is present.
-5. **Stripe webhook:** in Stripe (test mode) add an endpoint `https://<server-url>/api/payments/stripe/webhook` subscribed to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and `checkout.session.expired`; copy its signing secret into `STRIPE_WEBHOOK_SECRET` and redeploy. Set `success_url`/`cancel_url` automatically from `CLIENT_URL`, so the client must be deployed at that exact origin.
+5. **Stripe webhook:** in Stripe (test mode) add an endpoint `https://<server-url>/api/payments/stripe/webhook` subscribed to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and `checkout.session.expired`; copy its signing secret into `STRIPE_WEBHOOK_SECRET` and redeploy. Checkout sets `success_url` to `https://<server-url>/api/payments/stripe/return?...` (Express verifies and marks paid, then sends HTTP 303 to the client result page) and `cancel_url` from `CLIENT_URL`, so both `SERVER_URL` and `CLIENT_URL` must be the deployed public URLs with no trailing slash.
 6. **Supabase Storage:** create the private bucket named by `SUPABASE_BUCKET` (default `pixelmart-private`). The browser uploads product files directly with signed upload URLs (`POST /api/uploads/product-file/sign`); downloads use 120-second signed URLs. No file bytes pass through Vercel.
 7. **Google OAuth:** add `https://<client-url>/api/auth/callback/google` as an authorized redirect URI in Google Cloud Console when Google login is enabled.
 8. **Seed the first admin:** run `npm run seed:admin` locally (or via any Node environment) with `MONGODB_URI` and `ADMIN_NAME`/`ADMIN_EMAIL`/`ADMIN_PASSWORD` pointing at the production database. It creates/promotes the Better Auth user as an active admin. Change the seeded password after verification if needed.
