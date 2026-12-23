@@ -2,7 +2,7 @@
 
 **PixelMart** is a multi-vendor digital product marketplace for independent creators to sell downloadable digital goods (templates, UI kits, source code, graphics, e-books, presentation decks). This repository contains the **Express + TypeScript + MongoDB REST API**.
 
-- **Live API:** _to be added after deployment_
+- **Live API:** _To be added after deployment (replace with the production Vercel URL; health check at `/api/health`)_
 - **Client repository:** `../client` (Next.js App Router)
 - **Design/feature docs:** `docs/features.md`, `docs/design.md`
 
@@ -36,7 +36,7 @@
 | `stripe` | Stripe Node SDK: hosted Checkout Sessions, session re-fetch and webhook signature verification |
 | `eslint`, `typescript-eslint`, `@eslint/js` | Linting |
 
-Other SDK packages: `@supabase/supabase-js` (signed private storage URLs). AI recommendations call an OpenAI-compatible `/chat/completions` endpoint with the built-in `fetch` (no provider SDK).
+Other SDK packages: `@supabase/supabase-js` (signed private storage URLs). AI recommendations call an OpenAI-compatible `/chat/completions` endpoint with the built-in `fetch` (no provider SDK). `AI_BASE_URL` / `AI_MODEL` default in code to `https://api.openai.com/v1` and `gpt-4o-mini`, while `.env.example` shows a Google Gemini OpenAI-compatible example — either endpoint works when the matching key and model are set.
 
 ## Getting started
 
@@ -266,7 +266,7 @@ src/
   config/env.ts           Zod-validated environment
   config/db.ts            Shared MongoDB client/db with serverless-safe caching
   config/auth.ts          Better Auth base URL and server URL helpers
-  config/indexes.ts       Idempotent application index creation (users, categories, sellerApplications, products, reviews)
+  config/indexes.ts       Idempotent application index creation (users, categories, sellerApplications, products, orders, reviews)
   lib/apiError.ts         ApiError helpers
   lib/apiResponse.ts      sendSuccess, sendError, pagination meta
   lib/earnings.ts         10% platform commission helpers and matching MongoDB aggregation expression
@@ -305,7 +305,19 @@ src/
 
 ## Deployment (Vercel)
 
-- Root directory: this `server/` folder; `vercel.json` rewrites all paths to `api/index.ts`.
-- Set every server environment variable in the Vercel project (never in code). `SERVER_URL` must be the public Vercel server URL so `verifyToken` can fetch `${SERVER_URL}/api/auth/jwks`; `BETTER_AUTH_URL` must be the public client URL (where `/api/auth/*` is proxied).
-- MongoDB Atlas network access must allow Vercel (0.0.0.0/0 or Vercel IP ranges).
-- CORS allows exactly `CLIENT_URL` with credentials.
+1. **MongoDB Atlas:** create a cluster and database user, copy the SRV connection string into `MONGODB_URI`, and allow Vercel to connect (Atlas Network Access `0.0.0.0/0` or Vercel IP ranges). Indexes are created automatically on first server start/cold start (`ensureIndexes`).
+2. **Vercel project:** import this repository with root directory `server/`. The included `vercel.json` rewrites every path to `api/index.ts` (one Express serverless function); keep the default Node.js runtime (20+) and do not override the build command.
+3. **Environment variables:** add every required variable from the table above in **Project → Settings → Environment Variables** for Production (and Preview if used):
+   - `MONGODB_URI`, `MONGODB_DB_NAME` (optional)
+   - `SERVER_URL` = the public Vercel API URL (no trailing slash), used for `${SERVER_URL}/api/auth/jwks` and Stripe webhook references
+   - `CLIENT_URL` = the deployed client origin (no trailing slash); CORS and Better Auth trusted origins allow exactly this origin with credentials
+   - `BETTER_AUTH_SECRET` (32+ random characters) and `BETTER_AUTH_URL` = the deployed client origin (auth routes are proxied there through Next.js)
+   - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (optional, enables Google login)
+   - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_BUCKET` (private bucket)
+   - `IMGBB_API_KEY` (optional profile image uploads), `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`
+4. **Deploy**, then verify `GET https://<server-url>/api/health` returns `{ success: true }` and `GET https://<server-url>/api/auth/jwks` returns a key set. If landing on any route returns 404/504, confirm the project root is `server/` and `vercel.json` is present.
+5. **Stripe webhook:** in Stripe (test mode) add an endpoint `https://<server-url>/api/payments/stripe/webhook` subscribed to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and `checkout.session.expired`; copy its signing secret into `STRIPE_WEBHOOK_SECRET` and redeploy. Set `success_url`/`cancel_url` automatically from `CLIENT_URL`, so the client must be deployed at that exact origin.
+6. **Supabase Storage:** create the private bucket named by `SUPABASE_BUCKET` (default `pixelmart-private`). The browser uploads product files directly with signed upload URLs (`POST /api/uploads/product-file/sign`); downloads use 120-second signed URLs. No file bytes pass through Vercel.
+7. **Google OAuth:** add `https://<client-url>/api/auth/callback/google` as an authorized redirect URI in Google Cloud Console when Google login is enabled.
+8. **Seed the first admin:** run `npm run seed:admin` locally (or via any Node environment) with `MONGODB_URI` and `ADMIN_NAME`/`ADMIN_EMAIL`/`ADMIN_PASSWORD` pointing at the production database. It creates/promotes the Better Auth user as an active admin. Change the seeded password after verification if needed.
+9. **Client linkage:** set the client's `NEXT_PUBLIC_API_URL` to `https://<server-url>` and `NEXT_PUBLIC_SITE_URL` to the client URL, redeploy the client, and confirm CORS by loading the storefront from the client origin. The client README covers its own deployment checklist.
