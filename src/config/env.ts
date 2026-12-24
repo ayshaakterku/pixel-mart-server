@@ -6,10 +6,20 @@ const optionalString = z
   .optional()
   .transform((value) => (value && value.trim().length > 0 ? value.trim() : undefined));
 
+// Vercel exposes the deployment host at runtime. Derive safe defaults when
+// local values (localhost) are not copied into the project environment.
+const vercelEnv = process.env.VERCEL_ENV;
+const vercelHost =
+  vercelEnv === "production"
+    ? (process.env.VERCEL_PROJECT_PRODUCTION_URL ?? process.env.VERCEL_URL)
+    : (process.env.VERCEL_URL ?? process.env.VERCEL_PROJECT_PRODUCTION_URL);
+const defaultNodeEnv = process.env.VERCEL ? "production" : "development";
+const defaultServerUrl = vercelHost ? `https://${vercelHost}` : "http://localhost:5000";
+
 const envSchema = z.object({
-  NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
+  NODE_ENV: z.enum(["development", "production", "test"]).default(defaultNodeEnv),
   PORT: z.coerce.number().int().positive().default(5000),
-  SERVER_URL: z.string().url().default("http://localhost:5000"),
+  SERVER_URL: z.string().url().default(defaultServerUrl),
   CLIENT_URL: z.string().url().default("http://localhost:3000"),
 
   MONGODB_URI: optionalString,
