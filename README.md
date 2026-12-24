@@ -2,7 +2,7 @@
 
 **PixelMart** is a multi-vendor digital product marketplace for independent creators to sell downloadable digital goods (templates, UI kits, source code, graphics, e-books, presentation decks). This repository contains the **Express + TypeScript + MongoDB REST API**.
 
-- **Live API:** https://pixelmart-server-ten.vercel.app (health check: `/api/health`)
+- **Live API:** https://pixelmart-server-rosy.vercel.app (health check: `/api/health`)
 - **Client repository:** `../client` (Next.js App Router)
 - **Design/feature docs:** `docs/features.md`, `docs/design.md`
 
@@ -52,9 +52,9 @@ The API starts at http://localhost:5000. Health check: `GET /api/health`.
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `NODE_ENV` | no | `development` / `production` / `test` |
+| `NODE_ENV` | no | `development` / `production` / `test`; defaults to `production` when running on Vercel |
 | `PORT` | no | Local port (default `5000`) |
-| `SERVER_URL` | yes (production) | Public URL of this API. Used for the JWKS endpoint, Stripe webhook and Checkout return URL. Defaults to `http://localhost:5000` locally |
+| `SERVER_URL` | yes (production) | Public URL of this API. Used for the JWKS endpoint, Stripe webhook and Checkout return URL. Defaults to `http://localhost:5000` locally and derives from the Vercel deployment/production host on Vercel when unset |
 | `CLIENT_URL` | yes (production) | Exact client origin allowed by CORS and used for Stripe cancel/result redirects. Defaults to `http://localhost:3000` locally |
 | `MONGODB_URI` | yes (production) | MongoDB Atlas connection string. No default; database-backed routes fail cleanly without it |
 | `MONGODB_DB_NAME` | no | Database name (default `pixelmart`) |
@@ -260,10 +260,9 @@ The route is mounted before `GET /api/products/:idOrSlug` so `compare` is never 
 ## Project structure
 
 ```
-api/index.ts              Vercel serverless entry (exports the Express app)
-vercel.json               Rewrites every route to /api
+vercel.json               Sets framework: express (no rewrites needed)
 src/
-  app.ts                  Express app: security, CORS, Better Auth mount, parsers, routes, error handlers
+  app.ts                  Express app + default export (Vercel Express entry): security, CORS, Better Auth mount, parsers, routes, handlers
   index.ts                Local server bootstrap (connects MongoDB, ensureIndexes, listens)
   config/env.ts           Zod-validated environment
   config/db.ts            Shared MongoDB client/db with serverless-safe caching
@@ -308,16 +307,16 @@ src/
 ## Deployment (Vercel)
 
 1. **MongoDB Atlas:** create a cluster and database user, copy the SRV connection string into `MONGODB_URI`, and allow Vercel to connect (Atlas Network Access `0.0.0.0/0` or Vercel IP ranges). Indexes are created automatically on first server start/cold start (`ensureIndexes`).
-2. **Vercel project:** import this repository with root directory `server/`. The included `vercel.json` rewrites every path to `api/index.ts` (one Express serverless function); keep the default Node.js runtime (20+) and do not override the build command.
-3. **Environment variables:** add every required variable from the table above in **Project → Settings → Environment Variables** for Production (and Preview if used):
+2. **Vercel project:** import this repository with root directory `server/`. The included `vercel.json` sets `"framework": "express"`; Vercel detects the default export in `src/app.ts` and runs the whole Express app as one function (no `api/` directory or path rewrites). Keep the default Node.js runtime (20+); the existing `npm run build` type-checks/compiles the project.
+3. **Environment variables:** add every required variable from the table above in **Project → Settings → Environment Variables** for Production (and Preview if used). Do not copy `NODE_ENV`, `PORT`, or local `localhost` URLs from your local `.env` into Vercel:
    - `MONGODB_URI`, `MONGODB_DB_NAME` (optional)
-   - `SERVER_URL` = the public Vercel API URL (no trailing slash), used for `${SERVER_URL}/api/auth/jwks` and Stripe webhook references
+   - `SERVER_URL` = the public Vercel API URL (no trailing slash), used for `${SERVER_URL}/api/auth/jwks` and Stripe webhook references. When omitted on Vercel the server derives it from `VERCEL_PROJECT_PRODUCTION_URL` (production) or `VERCEL_URL` (preview).
    - `CLIENT_URL` = the deployed client origin (no trailing slash); CORS and Better Auth trusted origins allow exactly this origin with credentials
    - `BETTER_AUTH_SECRET` (32+ random characters) and `BETTER_AUTH_URL` = the deployed client origin (auth routes are proxied there through Next.js)
    - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (optional, enables Google login)
    - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_BUCKET` (private bucket)
    - `IMGBB_API_KEY` (optional profile image uploads), `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`
-4. **Deploy**, then verify `GET https://<server-url>/api/health` returns `{ success: true }` and `GET https://<server-url>/api/auth/jwks` returns a key set. If landing on any route returns 404/504, confirm the project root is `server/` and `vercel.json` is present.
+4. **Deploy**, then verify `GET https://<server-url>/api/health` returns `{ success: true }`, `GET https://<server-url>/` returns the API banner, and `GET https://<server-url>/api/auth/jwks` returns a key set. If landing on any route returns 404/504, confirm the project root is `server/` and `vercel.json` is present.
 5. **Stripe webhook:** in Stripe (test mode) add an endpoint `https://<server-url>/api/payments/stripe/webhook` subscribed to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and `checkout.session.expired`; copy its signing secret into `STRIPE_WEBHOOK_SECRET` and redeploy. Checkout sets `success_url` to `https://<server-url>/api/payments/stripe/return?...` (Express verifies and marks paid, then sends HTTP 303 to the client result page) and `cancel_url` from `CLIENT_URL`, so both `SERVER_URL` and `CLIENT_URL` must be the deployed public URLs with no trailing slash.
 6. **Supabase Storage:** create the private bucket named by `SUPABASE_BUCKET` (default `pixelmart-private`). The browser uploads product files directly with signed upload URLs (`POST /api/uploads/product-file/sign`); downloads use 120-second signed URLs. No file bytes pass through Vercel.
 7. **Google OAuth:** add `https://<client-url>/api/auth/callback/google` as an authorized redirect URI in Google Cloud Console when Google login is enabled.
