@@ -3,6 +3,8 @@ import cors from "cors";
 import express, { type RequestHandler } from "express";
 import * as helmetModule from "helmet";
 import { clientOrigin } from "./config/auth.js";
+import { env } from "./config/env.js";
+import { ensureIndexes } from "./config/indexes.js";
 import { errorHandler } from "./middlewares/errorHandler.js";
 import { notFoundHandler } from "./middlewares/notFound.js";
 import { getAuthNodeHandler } from "./modules/auth/auth.js";
@@ -130,4 +132,16 @@ export function createApp() {
 }
 
 export const app = createApp();
+
+// Vercel's Express integration loads this module as the function entry point
+// (the default export below). Warm the indexes in the background once per
+// cold start when MongoDB is configured; local bootstrap also calls this and
+// shares the same cached promise.
+if (env.MONGODB_URI) {
+  ensureIndexes().catch((error) => {
+    console.error("[indexes] failed to ensure indexes:", error);
+  });
+}
+
+export default app;
 
