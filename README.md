@@ -3,6 +3,7 @@
 **PixelMart** is a multi-vendor digital product marketplace for independent creators to sell downloadable digital goods (templates, UI kits, source code, graphics, e-books, presentation decks). This repository contains the **Express + TypeScript + MongoDB REST API**.
 
 - **Live API:** https://pixelmart-server-rosy.vercel.app (health check: `/api/health`)
+- **Live client:** https://pixelmart-client-opal.vercel.app
 - **Client repository:** `../client` (Next.js App Router)
 - **Design/feature docs:** `docs/features.md`, `docs/design.md`
 
@@ -311,14 +312,14 @@ src/
 3. **Environment variables:** add every required variable from the table above in **Project → Settings → Environment Variables** for Production (and Preview if used). Do not copy `NODE_ENV`, `PORT`, or local `localhost` URLs from your local `.env` into Vercel:
    - `MONGODB_URI`, `MONGODB_DB_NAME` (optional)
    - `SERVER_URL` = the public Vercel API URL (no trailing slash), used for `${SERVER_URL}/api/auth/jwks` and Stripe webhook references. When omitted on Vercel the server derives it from `VERCEL_PROJECT_PRODUCTION_URL` (production) or `VERCEL_URL` (preview).
-   - `CLIENT_URL` = the deployed client origin (no trailing slash); CORS and Better Auth trusted origins allow exactly this origin with credentials
-   - `BETTER_AUTH_SECRET` (32+ random characters) and `BETTER_AUTH_URL` = the deployed client origin (auth routes are proxied there through Next.js)
+   - `CLIENT_URL` = the deployed client origin (no trailing slash; live: `https://pixelmart-client-opal.vercel.app`); CORS and Better Auth trusted origins allow exactly this origin with credentials
+   - `BETTER_AUTH_SECRET` (32+ random characters) and `BETTER_AUTH_URL` = the deployed client origin (auth routes are proxied there through Next.js; live: `https://pixelmart-client-opal.vercel.app`)
    - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (optional, enables Google login)
    - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_BUCKET` (private bucket)
    - `IMGBB_API_KEY` (optional profile image uploads), `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`
 4. **Deploy**, then verify `GET https://<server-url>/api/health` returns `{ success: true }`, `GET https://<server-url>/` returns the API banner, and `GET https://<server-url>/api/auth/jwks` returns a key set. If landing on any route returns 404/504, confirm the project root is `server/` and `vercel.json` is present.
 5. **Stripe webhook:** in Stripe (test mode) add an endpoint `https://<server-url>/api/payments/stripe/webhook` subscribed to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and `checkout.session.expired`; copy its signing secret into `STRIPE_WEBHOOK_SECRET` and redeploy. Checkout sets `success_url` to `https://<server-url>/api/payments/stripe/return?...` (Express verifies and marks paid, then sends HTTP 303 to the client result page) and `cancel_url` from `CLIENT_URL`, so both `SERVER_URL` and `CLIENT_URL` must be the deployed public URLs with no trailing slash.
 6. **Supabase Storage:** create the private bucket named by `SUPABASE_BUCKET` (default `pixelmart-private`). The browser uploads product files directly with signed upload URLs (`POST /api/uploads/product-file/sign`); downloads use 120-second signed URLs. No file bytes pass through Vercel.
-7. **Google OAuth:** add `https://<client-url>/api/auth/callback/google` as an authorized redirect URI in Google Cloud Console when Google login is enabled.
+7. **Google OAuth:** add `https://<client-url>/api/auth/callback/google` as an authorized redirect URI in Google Cloud Console when Google login is enabled (live: `https://pixelmart-client-opal.vercel.app/api/auth/callback/google`).
 8. **Seed the first admin:** run `npm run seed:admin` locally (or via any Node environment) with `MONGODB_URI` and `ADMIN_NAME`/`ADMIN_EMAIL`/`ADMIN_PASSWORD` pointing at the production database. It creates/promotes the Better Auth user as an active admin. Change the seeded password after verification if needed.
 9. **Client linkage:** set the client's `NEXT_PUBLIC_API_URL` to `https://<server-url>` and `NEXT_PUBLIC_SITE_URL` to the client URL, redeploy the client, and confirm CORS by loading the storefront from the client origin. The client README covers its own deployment checklist.
