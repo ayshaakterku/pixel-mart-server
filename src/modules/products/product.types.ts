@@ -2,6 +2,8 @@ import type { ObjectId } from "mongodb";
 
 export const PRODUCT_STATUSES = ["pending", "approved", "rejected", "archived"] as const;
 export type ProductStatus = (typeof PRODUCT_STATUSES)[number];
+/** Statuses a product can return to when an archived listing is restored. */
+export type ArchivedFromStatus = Exclude<ProductStatus, "archived">;
 
 export const PRODUCT_FILE_TYPES = [
   "zip",
@@ -54,6 +56,8 @@ export type Product = {
   /** Private Supabase Storage key. Never returned to clients. */
   fileKey: string;
   status: ProductStatus;
+  /** Status the product had before it was archived, so it can be unarchived. */
+  archivedFromStatus: ArchivedFromStatus | null;
   rejectionReason: string | null;
   reviewedBy: string | null;
   reviewedAt: Date | null;

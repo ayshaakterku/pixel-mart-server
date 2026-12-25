@@ -8,6 +8,7 @@ import {
   getAdminProducts,
   rejectProduct,
   removeProduct,
+  restoreProduct,
 } from "./adminProduct.controller.js";
 import {
   adminProductsQuerySchema,
@@ -43,6 +44,11 @@ adminProductsRouter.patch(
   "/:id/archive",
   validate({ params: productIdParamsSchema }),
   archiveProduct,
+);
+adminProductsRouter.patch(
+  "/:id/restore",
+  validate({ params: productIdParamsSchema }),
+  restoreProduct,
 );
 adminProductsRouter.delete(
   "/:id",

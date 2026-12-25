@@ -5,6 +5,7 @@ import { escapeRegex } from "../../lib/slugify.js";
 import { removeProductFile } from "../../lib/storage.js";
 import {
   categoryLookupStages,
+  getRestoredProductStatus,
   sellerLookupStages,
   toAdminProduct,
   type ProductWithRefs,
@@ -156,13 +157,53 @@ export async function archiveAdminProduct(
       {
         $set: {
           status: "archived",
-          rejectionReason: null,
+          archivedFromStatus: existing.status,
           reviewedBy: adminId,
           reviewedAt: now,
           updatedAt: now,
         },
       },
     );
+  }
+
+  return hydrateAdminProduct(id);
+}
+
+export async function restoreAdminProduct(
+  id: ObjectId,
+  adminId: string,
+): Promise<AdminProduct> {
+  const collection = await productsCollection();
+  const existing = await collection.findOne({ _id: id });
+  if (!existing) throw ApiError.notFound("Product not found");
+  if (existing.status !== "archived") {
+    throw ApiError.conflict("This product is not archived");
+  }
+
+  const now = new Date();
+  const nextStatus = getRestoredProductStatus(existing);
+  const update: Partial<Product> = {
+    status: nextStatus,
+    archivedFromStatus: null,
+    updatedAt: now,
+  };
+
+  if (nextStatus === "approved") {
+    update.rejectionReason = null;
+    update.reviewedBy = adminId;
+    update.reviewedAt = now;
+  } else if (nextStatus === "pending") {
+    update.rejectionReason = null;
+    update.reviewedBy = null;
+    update.reviewedAt = null;
+  }
+
+  const result = await collection.updateOne(
+    { _id: id, status: "archived" },
+    { $set: update },
+  );
+  if (result.matchedCount === 0) {
+    throw ApiError.conflict("This product is no longer archived");
   }
 
   return hydrateAdminProduct(id);

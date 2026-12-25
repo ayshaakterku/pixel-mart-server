@@ -38,6 +38,7 @@ function makeProduct(overrides: Partial<Product> & { _id: ObjectId }): Product {
     fileSize: 1024,
     fileKey: "products/seller-1/file.zip",
     status: "approved",
+    archivedFromStatus: null,
     rejectionReason: null,
     reviewedBy: null,
     reviewedAt: null,

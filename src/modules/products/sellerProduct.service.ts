@@ -8,6 +8,7 @@ import { findCategoryById } from "../categories/category.service.js";
 import {
   categoryLookupStages,
   fileExtension,
+  getRestoredProductStatus,
   isSellerFileKey,
   toSellerProduct,
   type ProductWithRefs,
@@ -183,6 +184,7 @@ export async function createSellerProduct(
     fileSize: file.fileSize,
     fileKey: input.fileKey,
     status: "pending",
+    archivedFromStatus: null,
     rejectionReason: null,
     reviewedBy: null,
     reviewedAt: null,
@@ -327,8 +329,45 @@ export async function archiveSellerProduct(
   if (existing.status !== "archived") {
     await collection.updateOne(
       { _id: existing._id },
-      { $set: { status: "archived", updatedAt: new Date() } },
+      {
+        $set: {
+          status: "archived",
+          archivedFromStatus: existing.status,
+          updatedAt: new Date(),
+        },
+      },
     );
+  }
+
+  const updated = await aggregateSellerProduct(existing._id);
+  if (!updated) throw ApiError.notFound("Product not found");
+  return toSellerProduct(updated);
+}
+
+export async function restoreSellerProduct(
+  sellerId: string,
+  id: ObjectId,
+): Promise<SellerProduct> {
+  const collection = await productsCollection();
+  const existing = await loadOwnedProduct(sellerId, id);
+
+  if (existing.status !== "archived") {
+    throw ApiError.conflict("This product is not archived");
+  }
+
+  const result = await collection.updateOne(
+    { _id: existing._id, status: "archived" },
+    {
+      $set: {
+        status: getRestoredProductStatus(existing),
+        archivedFromStatus: null,
+        updatedAt: new Date(),
+      },
+    },
+  );
+
+  if (result.matchedCount === 0) {
+    throw ApiError.conflict("This product is no longer archived");
   }
 
   const updated = await aggregateSellerProduct(existing._id);

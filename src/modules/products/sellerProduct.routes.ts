@@ -8,6 +8,7 @@ import {
   getMyProducts,
   patchMyProduct,
   postMyProduct,
+  restoreMyProduct,
 } from "./sellerProduct.controller.js";
 import {
   createProductSchema,
@@ -44,6 +45,11 @@ sellerProductsRouter.post(
   "/:id/archive",
   validate({ params: productIdParamsSchema }),
   archiveMyProduct,
+);
+sellerProductsRouter.post(
+  "/:id/restore",
+  validate({ params: productIdParamsSchema }),
+  restoreMyProduct,
 );
 sellerProductsRouter.delete(
   "/:id",

@@ -7,6 +7,7 @@ import {
   deleteSellerProduct,
   getSellerProductById,
   listSellerProducts,
+  restoreSellerProduct,
   updateSellerProduct,
 } from "./sellerProduct.service.js";
 import type {
@@ -77,6 +78,13 @@ export async function archiveMyProduct(req: Request, res: Response) {
   const { params } = getValidated(res) as { params: { id: string } };
   const product = await archiveSellerProduct(sellerId, toObjectId(params.id, "product id"));
   sendSuccess(res, { product }, { message: "Product archived" });
+}
+
+export async function restoreMyProduct(req: Request, res: Response) {
+  const sellerId = req.user!.id;
+  const { params } = getValidated(res) as { params: { id: string } };
+  const product = await restoreSellerProduct(sellerId, toObjectId(params.id, "product id"));
+  sendSuccess(res, { product }, { message: "Product unarchived" });
 }
 
 export async function deleteMyProduct(req: Request, res: Response) {

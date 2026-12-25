@@ -1,5 +1,6 @@
 import type {
   AdminProduct,
+  ArchivedFromStatus,
   CategoryRef,
   Product,
   PublicProduct,
@@ -99,6 +100,20 @@ export function toPublicProduct(doc: ProductWithRefs): PublicProduct {
     category: toCategoryRef(doc),
     seller: toPublicSellerRef(doc),
   };
+}
+
+/**
+ * Decide which status an archived product returns to when unarchived.
+ * Archived listings created before `archivedFromStatus` existed fall back to
+ * pending review. A rejected product without a reason also returns to pending.
+ */
+export function getRestoredProductStatus(
+  product: Pick<Product, "archivedFromStatus" | "rejectionReason">,
+): ArchivedFromStatus {
+  const prior = product.archivedFromStatus;
+  if (prior === "approved" || prior === "pending") return prior;
+  if (prior === "rejected" && product.rejectionReason) return "rejected";
+  return "pending";
 }
 
 export const categoryLookupStages = [

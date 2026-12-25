@@ -101,7 +101,7 @@ Shared shell: dark ink sidebar (collapsible on mobile with sheet), top bar with 
 ### Seller `/dashboard/seller`
 - Overview: product counts by status, total sales, gross/commission/net earnings, average rating, monthly sales/earnings charts, best sellers (aggregations).
 - `/products/add`: form with category dropdown from active categories, descriptions, thumbnail, previews, product file (direct-to-Supabase signed upload), price, discount price, tags, file type, file size. Saves as `pending`. Only private storage key is stored.
-- `/products`: own products table (name, category, price, sales, rating, status, created date, rejection reason) with view/edit/archive/delete. Significant edits reset status to `pending`.
+- `/products`: own products table (name, category, price, sales, rating, status, created date, rejection reason) with view/edit/archive/unarchive/delete. Significant edits reset status to `pending`. Unarchiving restores the status the product had before it was archived.
 - `/products/[id]/edit`: update own product; price/name/category/description/file changes re-enter moderation.
 - `/sales`: paid order line items for own products (order ID, product, date, quantity, gross, 10% commission rounded per item, net).
 - `/earnings`: gross, commission (10%), net (90%), monthly history from verified paid orders (no payouts).
@@ -137,7 +137,7 @@ Shared shell: dark ink sidebar (collapsible on mobile with sheet), top bar with 
 - `users`: name, email, image, phone, bio, role, status, wishlist[], timestamps. Better Auth collections separate.
 - `sellerApplications`: userId, storeName, description, phone, portfolioUrl, status (`pending|approved|rejected`), rejectionReason, reviewedBy, reviewedAt, timestamps.
 - `categories`: name, slug (unique), isActive, timestamps.
-- `products`: name, slug (unique), shortDescription, description, categoryId, sellerId, thumbnail, previews[], price (integer, USD cents), discountPrice (integer, USD cents | null), tags[], fileType, fileSize, fileKey (private storage key, never returned to clients), status (`pending|approved|rejected|archived`), rejectionReason, reviewedBy, reviewedAt, totalSales, ratingAvg, ratingCount, timestamps.
+- `products`: name, slug (unique), shortDescription, description, categoryId, sellerId, thumbnail, previews[], price (integer, USD cents), discountPrice (integer, USD cents | null), tags[], fileType, fileSize, fileKey (private storage key, never returned to clients), status (`pending|approved|rejected|archived`), archivedFromStatus (`pending|approved|rejected|null`), rejectionReason, reviewedBy, reviewedAt, totalSales, ratingAvg, ratingCount, timestamps.
 - `orders`: orderId, buyerId, items[{ productId, sellerId, name, price, quantity, subtotal, discount, finalAmount }], subtotal, discount, total, payment{ gateway, transactionId, status, validatedAt, validationDetails(masked), gatewayPageUrl }, orderStatus (`pending|paid|failed|cancelled`), timestamps.
 - `reviews`: productId, buyerId, orderId, rating, comment, isDeleted, moderationReason, moderatedBy, moderatedAt, timestamps. Unique index `(productId, buyerId)`; soft-delete keeps history and recomputes rating excluding deleted.
 
@@ -146,13 +146,13 @@ Shared shell: dark ink sidebar (collapsible on mobile with sheet), top bar with 
 - `GET /health`
 - `/auth/*` Better Auth handler
 - `GET /products` (public, approved only, search by product text or creator name, filter/sort/pagination), `GET /products/:idOrSlug` (approved only), `GET /products/:idOrSlug/reviews` (public verified reviews), `GET /products/compare?ids=<id>,<id>,<id>` (public, 1–3 unique ObjectIds, returns approved `items` in requested order plus `missingIds`)
-- `GET /seller/products` (seller owner, paginated), `POST /seller/products` (seller owner, saved as pending), `GET /seller/products/:id`, `PATCH /seller/products/:id` (major edits resubmit to pending), `POST /seller/products/:id/archive`, `DELETE /seller/products/:id`
+- `GET /seller/products` (seller owner, paginated), `POST /seller/products` (seller owner, saved as pending), `GET /seller/products/:id`, `PATCH /seller/products/:id` (major edits resubmit to pending), `POST /seller/products/:id/archive`, `POST /seller/products/:id/restore`, `DELETE /seller/products/:id`
 - `POST /uploads/image` (imgBB proxy for profile/catalog images), `POST /uploads/product-file/sign` (seller only: returns a signed direct-upload URL and storage key for the private bucket)
 - `POST /reviews` (buyer with paid order), `PATCH /reviews/:id`, `DELETE /reviews/:id` (author only), `GET /reviews/me`, `GET /reviews/eligible`, `GET /reviews/eligibility?productId=`
 - `POST /seller-applications`, `GET /seller-applications/me`
 - `GET /categories` (active only); admin: `GET /admin/categories`, `POST /admin/categories`, `PATCH /admin/categories/:id`, `DELETE /admin/categories/:id`
 - Admin seller review: `GET /admin/seller-applications`, `PATCH /admin/seller-applications/:id/approve`, `PATCH /admin/seller-applications/:id/reject`
-- Admin product moderation: `GET /admin/products`, `GET /admin/products/:id`, `PATCH /admin/products/:id/approve`, `PATCH /admin/products/:id/reject` (reason required), `PATCH /admin/products/:id/archive`, `DELETE /admin/products/:id`
+- Admin product moderation: `GET /admin/products`, `GET /admin/products/:id`, `PATCH /admin/products/:id/approve`, `PATCH /admin/products/:id/reject` (reason required), `PATCH /admin/products/:id/archive`, `PATCH /admin/products/:id/restore`, `DELETE /admin/products/:id`
 - `POST /orders/checkout`, `POST /orders/quote`, `GET /orders/mine`, `GET /orders/:id`, `POST /orders/:orderId/cancel`, `POST /orders/:orderId/products/:productId/download-url`, Stripe webhook `POST /payments/stripe/webhook`, session confirmation `POST /payments/stripe/confirm`
 - `GET /home` (implemented: aggregated Home overview)
 - `GET /creators/:id` (implemented: public active creator profile + approved products)

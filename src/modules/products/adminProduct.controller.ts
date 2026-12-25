@@ -8,6 +8,7 @@ import {
   getAdminProductById,
   listAdminProducts,
   rejectAdminProduct,
+  restoreAdminProduct,
 } from "./adminProduct.service.js";
 import type { AdminProductsQuery, RejectProductInput } from "./product.validation.js";
 
@@ -64,6 +65,15 @@ export async function archiveProduct(req: Request, res: Response) {
     req.user!.id,
   );
   sendSuccess(res, { product }, { message: "Product archived" });
+}
+
+export async function restoreProduct(req: Request, res: Response) {
+  const { params } = getValidated(res) as { params: { id: string } };
+  const product = await restoreAdminProduct(
+    toObjectId(params.id, "product id"),
+    req.user!.id,
+  );
+  sendSuccess(res, { product }, { message: "Product unarchived" });
 }
 
 export async function removeProduct(req: Request, res: Response) {
