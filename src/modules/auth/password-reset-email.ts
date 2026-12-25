@@ -1,3 +1,4 @@
+import nodemailer, { type Transporter } from "nodemailer";
 import { env } from "../../config/env.js";
 
 /** Reset tokens are valid for one hour (matches `resetPasswordTokenExpiresIn`). */
@@ -5,6 +6,9 @@ export const PASSWORD_RESET_TTL_MINUTES = 60;
 
 const RESEND_API_URL = "https://api.resend.com/emails";
 const RESEND_TIMEOUT_MS = 10_000;
+const DEFAULT_RESEND_FROM = "PixelMart <onboarding@resend.dev>";
+
+let smtpTransporter: Transporter | null = null;
 
 const HTML_ESCAPES: Record<string, string> = {
   "&": "&amp;",
@@ -116,9 +120,45 @@ export function buildPasswordResetEmail({
   return { subject, html, text };
 }
 
+/** Sender shown in the inbox. Defaults to the SMTP mailbox, then the Resend test sender. */
+export function resolveMailFrom(): string {
+  if (env.MAIL_FROM) return env.MAIL_FROM;
+  if (env.SMTP_USER) return `PixelMart <${env.SMTP_USER}>`;
+  return DEFAULT_RESEND_FROM;
+}
+
+/** SMTP wins when fully configured; otherwise fall back to Resend if a key is present. */
+export function getEmailTransportKind(): "smtp" | "resend" | null {
+  if (env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASS) return "smtp";
+  if (env.RESEND_API_KEY) return "resend";
+  return null;
+}
+
+function getSmtpTransporter(): Transporter {
+  if (!smtpTransporter) {
+    const host = env.SMTP_HOST;
+    const user = env.SMTP_USER;
+    // Google displays app passwords in groups of four; the spaces are not part of the password.
+    const pass = env.SMTP_PASS?.replace(/\s+/g, "");
+
+    smtpTransporter = nodemailer.createTransport({
+      host,
+      port: env.SMTP_PORT,
+      // Nodemailer requires secure: true only for implicit-TLS port 465.
+      secure: env.SMTP_PORT === 465,
+      auth: { user, pass },
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 20_000,
+    });
+  }
+  return smtpTransporter;
+}
+
 /**
- * Send the password reset link through Resend's HTTP API.
- * Works on Vercel serverless without extra SDK dependencies.
+ * Send the password reset link.
+ * Primary transport: SMTP (e.g. Gmail with an app password) so mail comes from
+ * your own mailbox. Fallback: Resend's HTTP API when SMTP is not configured.
  */
 export async function sendPasswordResetEmail({
   to,
@@ -129,13 +169,27 @@ export async function sendPasswordResetEmail({
   name?: string | null;
   url: string;
 }): Promise<void> {
-  if (!env.RESEND_API_KEY) {
+  const transport = getEmailTransportKind();
+  if (!transport) {
     throw new Error(
-      "RESEND_API_KEY is not configured. Add it to the server environment to send password reset emails.",
+      "Email delivery is not configured. Set SMTP_HOST, SMTP_USER and SMTP_PASS (or RESEND_API_KEY) in the server environment to send password reset emails.",
     );
   }
 
   const { subject, html, text } = buildPasswordResetEmail({ name, url });
+  const from = resolveMailFrom();
+
+  if (transport === "smtp") {
+    const info = await getSmtpTransporter().sendMail({ from, to, subject, text, html });
+    const rejected = Array.isArray(info.rejected) ? info.rejected : [];
+    if (rejected.length > 0) {
+      throw new Error(
+        `SMTP server rejected the password reset email for: ${rejected.join(", ")}`,
+      );
+    }
+    return;
+  }
+
   const response = await fetch(RESEND_API_URL, {
     method: "POST",
     headers: {
@@ -143,7 +197,7 @@ export async function sendPasswordResetEmail({
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      from: env.MAIL_FROM,
+      from,
       to: [to],
       subject,
       html,

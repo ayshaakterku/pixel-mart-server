@@ -30,9 +30,14 @@ const envSchema = z.object({
   GOOGLE_CLIENT_ID: optionalString,
   GOOGLE_CLIENT_SECRET: optionalString,
 
-  // Transactional email (Resend) for password recovery links.
+  // Transactional email for password recovery links.
+  // Preferred: SMTP (e.g. Gmail with an app password). Fallback: Resend HTTP API.
+  SMTP_HOST: optionalString,
+  SMTP_PORT: z.coerce.number().int().positive().default(465),
+  SMTP_USER: optionalString,
+  SMTP_PASS: optionalString,
+  MAIL_FROM: optionalString,
   RESEND_API_KEY: optionalString,
-  MAIL_FROM: z.string().min(1).default("PixelMart <onboarding@resend.dev>"),
 
   ADMIN_NAME: z.string().default("PixelMart Admin"),
   ADMIN_EMAIL: optionalString,

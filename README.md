@@ -10,7 +10,7 @@
 ## Key features
 
 - Better Auth (email/password + Google) mounted on Express with the MongoDB adapter and JWT plugin
-- Password recovery: Better Auth one-time reset links (single use, 60-minute expiry, other sessions revoked after reset) delivered by email through Resend; no email verification
+- Password recovery: Better Auth one-time reset links (single use, 60-minute expiry, other sessions revoked after reset) delivered by email from your own mailbox via SMTP/Nodemailer (e.g. Gmail app password), with Resend as an optional fallback; no email verification
 - JWT verification in Express using Better Auth's remote JWKS; reusable `verifyToken`, `verifyAdmin`, `verifySeller`, `verifyBuyer` middleware with live role/blocked checks from MongoDB
 - Modular pattern: `src/modules/<name>/{routes,controller,service,validation}.ts`
 - MongoDB collections: `users`, `sellerApplications`, `categories`, `products`, `orders`, `reviews` (Better Auth owns its own collections)
@@ -31,6 +31,7 @@
 | `mongodb` | Official MongoDB driver (shared client, serverless-safe caching) |
 | `better-auth` + `@better-auth/mongo-adapter` | Authentication, JWT and JWKS plugins |
 | `jose` | JWT verification against remote JWKS |
+| `nodemailer` | SMTP delivery of password reset emails (e.g. Gmail with an app password) |
 | `zod` | Request validation and environment schema |
 | `cors`, `helmet`, `cookie-parser` | CORS for the exact client origin, security headers, cookies |
 | `express-rate-limit` | Rate limiting (AI endpoint and auth-sensitive routes) |
@@ -63,8 +64,9 @@ The API starts at http://localhost:5000. Health check: `GET /api/health`.
 | `BETTER_AUTH_SECRET` | yes (production) | Long random secret for Better Auth (32+ characters). No default |
 | `BETTER_AUTH_URL` | no | Public URL where Better Auth is reachable — the client origin, since `/api/auth/*` is proxied through Next.js (defaults to `CLIENT_URL`) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google login | OAuth credentials; redirect URI `<BETTER_AUTH_URL>/api/auth/callback/google` |
-| `RESEND_API_KEY` | password recovery | Resend API key used only by the server to send password reset emails |
-| `MAIL_FROM` | no | Sender for reset emails (default `PixelMart <onboarding@resend.dev>`). The Resend test sender only delivers to the account owner's inbox; verify a domain for production |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | password recovery (SMTP) | Mailbox used to send reset emails. Gmail example: `smtp.gmail.com`, `465`, your full Gmail address, and a 16-character Google App Password (requires 2-Step Verification; spaces in the displayed password are ignored). SMTP wins whenever all three of host/user/pass are set |
+| `MAIL_FROM` | no | Optional display sender, e.g. `PixelMart <youraddress@gmail.com>`. Defaults to `PixelMart <SMTP_USER>` for SMTP, or `PixelMart <onboarding@resend.dev>` for Resend. For Gmail it must be the authenticated address or a verified "Send mail as" alias |
+| `RESEND_API_KEY` | password recovery (fallback) | Optional Resend HTTP API key, used only when SMTP is not fully configured. The Resend test sender only delivers to the account owner's inbox; verify a domain for production |
 | `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | seed | Initial admin credentials read only by the seed script |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_BUCKET` | uploads | Supabase private storage bucket |
 | `IMGBB_API_KEY` | profile uploads | imgBB key used only by the server |
@@ -97,7 +99,7 @@ Errors use `{ "success": false, "message": "...", "errors": [...] }` with 400 va
 
 ## Authentication & token verification flow (Better Auth JWT + JWKS)
 
-1. **Issue:** The client calls Better Auth at the same-origin path `/api/auth/*`, which Next.js rewrites to Express (`/api/auth/*splat`). Cookies stay first-party on the client origin, so sessions survive reloads. Email/password and Google providers are enabled; the JWT plugin exposes `GET /api/auth/token` (15-minute signed JWT) and `GET /api/auth/jwks` (public keys). Better Auth owns its auth collections (`user`, `session`, `account`, `verification`, `jwks`) in the same MongoDB database. Email verification is disabled. Password recovery is handled by Better Auth: `POST /api/auth/request-password-reset` stores a single-use token for 60 minutes and emails a link through Resend (`sendResetPassword`); the link passes through `GET /api/auth/reset-password/:token?callbackURL=...` (proxied via the client origin) and redirects to the client `/reset-password?token=...` page. `POST /api/auth/reset-password` consumes the token, enforces the same password policy, revokes existing sessions (`revokeSessionsOnPasswordReset`) and returns a generic success for unknown emails to avoid account enumeration.
+1. **Issue:** The client calls Better Auth at the same-origin path `/api/auth/*`, which Next.js rewrites to Express (`/api/auth/*splat`). Cookies stay first-party on the client origin, so sessions survive reloads. Email/password and Google providers are enabled; the JWT plugin exposes `GET /api/auth/token` (15-minute signed JWT) and `GET /api/auth/jwks` (public keys). Better Auth owns its auth collections (`user`, `session`, `account`, `verification`, `jwks`) in the same MongoDB database. Email verification is disabled. Password recovery is handled by Better Auth: `POST /api/auth/request-password-reset` stores a single-use token for 60 minutes and emails a link via SMTP/Nodemailer (`sendResetPassword`, Resend fallback when SMTP is not configured); the link passes through `GET /api/auth/reset-password/:token?callbackURL=...` (proxied via the client origin) and redirects to the client `/reset-password?token=...` page. `POST /api/auth/reset-password` consumes the token, enforces the same password policy, revokes existing sessions (`revokeSessionsOnPasswordReset`) and returns a generic success for unknown emails to avoid account enumeration.
 2. **Defaults:** Application profiles live in the separate `users` collection keyed by the Better Auth user id. `databaseHooks.user.create.after` creates the profile with `role: "buyer"` and `status: "active"` for every new user (email or Google); `findOrCreateUserProfile` lazily recreates a missing profile on first authenticated request. `role` and `status` are never accepted from registration, profile updates or any client payload. The password policy (6+ characters, at least one uppercase and one lowercase letter) is enforced in a Better Auth `hooks.before` middleware for both registration and password reset, and in the client forms.
 3. **Send:** The client fetches a token from `/api/auth/token` and calls the Express API with `Authorization: Bearer <token>`.
 4. **Verify signature:** `verifyToken` extracts the bearer token (401 if missing), and verifies its signature, `iss`, `aud` and expiry against Better Auth's remote JWKS endpoint (`${SERVER_URL}/api/auth/jwks`, cached with `jose`'s `createRemoteJWKSet`). JWT issuer and audience are both `BETTER_AUTH_URL`. Invalid or expired tokens return 401.
@@ -110,7 +112,7 @@ Errors use `{ "success": false, "message": "...", "errors": [...] }` with 400 va
 | Endpoint | Auth | Purpose |
 | --- | --- | --- |
 | `/api/auth/*` | public | Better Auth handler (register, login, Google OAuth callback, session, token, JWKS, password recovery) |
-| `POST /api/auth/request-password-reset` | public | Body `{ email, redirectTo }`; emails a single-use reset link (60-minute expiry) via Resend. Always returns a generic success message |
+| `POST /api/auth/request-password-reset` | public | Body `{ email, redirectTo }`; emails a single-use reset link (60-minute expiry) via SMTP/Nodemailer (or Resend fallback). Always returns a generic success message |
 | `GET /api/auth/reset-password/:token` | public | Verifies the emailed token and redirects to `redirectTo` with `?token=...` (or `?error=INVALID_TOKEN`) |
 | `POST /api/auth/reset-password` | public | Body `{ newPassword, token }`; enforces the password policy, updates the credential, consumes the token and revokes existing sessions |
 | `GET /api/users/me` | Bearer | Current application profile (role/status read-only) |
@@ -321,7 +323,7 @@ src/
    - `CLIENT_URL` = the deployed client origin (no trailing slash; live: `https://pixelmart-client-opal.vercel.app`); CORS and Better Auth trusted origins allow exactly this origin with credentials
    - `BETTER_AUTH_SECRET` (32+ random characters) and `BETTER_AUTH_URL` = the deployed client origin (auth routes are proxied there through Next.js; live: `https://pixelmart-client-opal.vercel.app`)
    - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (optional, enables Google login)
-   - `RESEND_API_KEY` (password recovery emails) and `MAIL_FROM` (e.g. `PixelMart <noreply@your-verified-domain.com>`; `onboarding@resend.dev` only delivers to the Resend account owner)
+   - Password recovery email: `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_USER` (full Gmail address), `SMTP_PASS` (Google App Password, not the normal account password; remove spaces), and optionally `MAIL_FROM="PixelMart <youraddress@gmail.com>"`. Alternatively set `RESEND_API_KEY` + `MAIL_FROM` to use Resend instead of SMTP. Add these in Vercel **before** redeploying so the running function picks them up
    - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_BUCKET` (private bucket)
    - `IMGBB_API_KEY` (optional profile image uploads), `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`
 4. **Deploy**, then verify `GET https://<server-url>/api/health` returns `{ success: true }`, `GET https://<server-url>/` returns the API banner, and `GET https://<server-url>/api/auth/jwks` returns a key set. If landing on any route returns 404/504, confirm the project root is `server/` and `vercel.json` is present.
