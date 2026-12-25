@@ -74,6 +74,9 @@ async function createAuth() {
         // which proxies to Express and redirects to the client reset page.
         await sendPasswordResetEmail({ to: user.email, name: user.name, url });
       },
+      onPasswordReset: async ({ user }) => {
+        console.log(`Password reset for ${user.email}`);
+      },
     },
     ...(googleProvider ? { socialProviders: googleProvider } : {}),
     plugins: [
