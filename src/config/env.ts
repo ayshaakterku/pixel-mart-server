@@ -34,6 +34,9 @@ const envSchema = z.object({
   EMAIL_USER: optionalString,
   EMAIL_PASS: optionalString,
   MAIL_FROM: optionalString,
+  // Resend fallback, used only when Gmail credentials are not configured.
+  RESEND_API_KEY: optionalString,
+  RESEND_FROM: optionalString,
 
   ADMIN_NAME: z.string().default("PixelMart Admin"),
   ADMIN_EMAIL: optionalString,

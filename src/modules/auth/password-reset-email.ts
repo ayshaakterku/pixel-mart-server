@@ -4,6 +4,12 @@ import { env } from "../../config/env.js";
 /** Reset tokens are valid for one hour (matches `resetPasswordTokenExpiresIn`). */
 export const PASSWORD_RESET_TTL_MINUTES = 60;
 
+const RESEND_API_URL = "https://api.resend.com/emails";
+const RESEND_TIMEOUT_MS = 10_000;
+const DEFAULT_RESEND_FROM = "PixelMart <onboarding@resend.dev>";
+
+type MailTransport = "gmail" | "resend";
+
 let mailTransporter: Transporter | null = null;
 
 const HTML_ESCAPES: Record<string, string> = {
@@ -116,17 +122,27 @@ export function buildPasswordResetEmail({
   return { subject, html, text };
 }
 
-/** Sender shown in the inbox. Defaults to the Gmail mailbox that sends the email. */
-export function resolveMailFrom(): string {
-  if (env.MAIL_FROM) return env.MAIL_FROM;
-  if (env.EMAIL_USER) return `"PixelMart" <${env.EMAIL_USER}>`;
-  return '"PixelMart" <no-reply@gmail.com>';
+/** Gmail wins when EMAIL_USER + EMAIL_PASS are set; otherwise Resend is the fallback. */
+export function resolveMailTransport(): MailTransport | null {
+  if (env.EMAIL_USER && env.EMAIL_PASS) return "gmail";
+  if (env.RESEND_API_KEY) return "resend";
+  return null;
+}
+
+/** Sender shown in the inbox for the active transport. */
+export function resolveMailFrom(transport: MailTransport): string {
+  if (transport === "gmail") {
+    if (env.MAIL_FROM) return env.MAIL_FROM;
+    return `"PixelMart" <${env.EMAIL_USER}>`;
+  }
+  // Resend only accepts its test sender until a domain is verified for the account.
+  return env.RESEND_FROM || DEFAULT_RESEND_FROM;
 }
 
 function getMailTransporter(): Transporter {
   if (!env.EMAIL_USER || !env.EMAIL_PASS) {
     throw new Error(
-      "Email delivery is not configured. Set EMAIL_USER and EMAIL_PASS (Gmail App Password) in the server environment to send password reset emails.",
+      "Gmail is not configured. Set EMAIL_USER and EMAIL_PASS (Gmail App Password) in the server environment.",
     );
   }
 
@@ -146,9 +162,45 @@ function getMailTransporter(): Transporter {
   return mailTransporter;
 }
 
+async function sendViaResend({
+  to,
+  subject,
+  html,
+  text,
+}: {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+}): Promise<void> {
+  const response = await fetch(RESEND_API_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from: resolveMailFrom("resend"),
+      to: [to],
+      subject,
+      html,
+      text,
+    }),
+    signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
+  });
+
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(
+      `Resend rejected the password reset email (HTTP ${response.status}): ${detail.slice(0, 500)}`,
+    );
+  }
+}
+
 /**
- * Send the password reset link from your Gmail mailbox using Nodemailer and a
- * Google App Password (never the normal account password).
+ * Send the password reset link.
+ * Primary transport: Gmail SMTP with a Google App Password (sends from your own
+ * address). Fallback: Resend HTTP API when Gmail is not configured.
  */
 export async function sendPasswordResetEmail({
   to,
@@ -159,9 +211,22 @@ export async function sendPasswordResetEmail({
   name?: string | null;
   url: string;
 }): Promise<void> {
+  const transport = resolveMailTransport();
+  if (!transport) {
+    throw new Error(
+      "Email delivery is not configured. Set EMAIL_USER and EMAIL_PASS (Gmail App Password), or RESEND_API_KEY, in the server environment to send password reset emails.",
+    );
+  }
+
   const { subject, html, text } = buildPasswordResetEmail({ name, url });
+
+  if (transport === "resend") {
+    await sendViaResend({ to, subject, html, text });
+    return;
+  }
+
   const info = await getMailTransporter().sendMail({
-    from: resolveMailFrom(),
+    from: resolveMailFrom("gmail"),
     to,
     subject,
     text,
