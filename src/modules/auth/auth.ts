@@ -8,6 +8,20 @@ import { getDb, getMongoClient } from "../../config/db.js";
 import { env } from "../../config/env.js";
 import { ensureUserProfile } from "../users/user.service.js";
 import { ensureIndexes } from "../../config/indexes.js";
+import {
+  PASSWORD_RESET_TTL_MINUTES,
+  sendPasswordResetEmail,
+} from "./password-reset-email.js";
+
+const PASSWORD_POLICY_MESSAGE =
+  "Password must be at least 6 characters and include an uppercase and a lowercase letter.";
+
+/** Shared policy for registration and password reset: 6+ chars, upper + lower. */
+export function assertPasswordPolicy(password: string) {
+  if (password.length < 6 || !/[A-Z]/.test(password) || !/[a-z]/.test(password)) {
+    throw new APIError("BAD_REQUEST", { message: PASSWORD_POLICY_MESSAGE });
+  }
+}
 
 let authPromise: ReturnType<typeof createAuth> | null = null;
 let cachedHandler: {
@@ -51,6 +65,15 @@ async function createAuth() {
       enabled: true,
       minPasswordLength: 6,
       requireEmailVerification: false,
+      // One-time tokens expire after one hour and any other active sessions are
+      // revoked once the password actually changes.
+      resetPasswordTokenExpiresIn: PASSWORD_RESET_TTL_MINUTES * 60,
+      revokeSessionsOnPasswordReset: true,
+      sendResetPassword: async ({ user, url }) => {
+        // The Better Auth url points to <client>/api/auth/reset-password/<token>
+        // which proxies to Express and redirects to the client reset page.
+        await sendPasswordResetEmail({ to: user.email, name: user.name, url });
+      },
     },
     ...(googleProvider ? { socialProviders: googleProvider } : {}),
     plugins: [
@@ -64,21 +87,14 @@ async function createAuth() {
     ],
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
-        // Server-side password policy for email/password registration:
-        // at least 6 characters with one uppercase and one lowercase letter.
+        // Server-side password policy: at least 6 characters with one uppercase
+        // and one lowercase letter, enforced for registration and reset alike.
         if (ctx.path === "/sign-up/email") {
           const body = ctx.body as { password?: unknown } | undefined;
-          const password = typeof body?.password === "string" ? body.password : "";
-          if (
-            password.length < 6 ||
-            !/[A-Z]/.test(password) ||
-            !/[a-z]/.test(password)
-          ) {
-            throw new APIError("BAD_REQUEST", {
-              message:
-                "Password must be at least 6 characters and include an uppercase and a lowercase letter.",
-            });
-          }
+          assertPasswordPolicy(typeof body?.password === "string" ? body.password : "");
+        } else if (ctx.path === "/reset-password") {
+          const body = ctx.body as { newPassword?: unknown } | undefined;
+          assertPasswordPolicy(typeof body?.newPassword === "string" ? body.newPassword : "");
         }
       }),
     },
