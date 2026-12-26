@@ -35,7 +35,7 @@ Login redirects: by role dashboard, or back to the intended path (`?next=/produc
 ### Home `/`
 - Hero: editorial heading, search (name, creator, software, asset type) that submits to `/explore?q=...`, CTA to Explore, and a visual bento preview of asset types (templates, UI kits, code, graphics, e-books, decks).
 - AI Finder panel: buyer describes a need, server shortlists approved products and ranks them via LLM.
-- Featured Products: 6 approved products (`.limit(6)` in MongoDB).
+- Featured Products: 6 approved products rotated daily. A UTC-day-seeded shuffle picks 6 from the top 18 approved products ranked by rating, review count, sales and recency (`.limit(18)` pool in MongoDB); the shelf is stable for the whole UTC day and changes the next day.
 - Trending: approved products sorted by `totalSales` desc.
 - Featured Creators: sellers with approved product counts.
 - Why PixelMart: secure purchase, instant download, creator tools, transparent product info.
