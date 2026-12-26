@@ -10,7 +10,7 @@
     "start": "node dist/src/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
-    "test": "node --import tsx --test src/tests/payments.test.ts src/tests/dashboard.test.ts src/tests/phase7.test.ts src/tests/passwordReset.test.ts",
+    "test": "node --import tsx --test src/tests/payments.test.ts src/tests/dashboard.test.ts src/tests/phase7.test.ts src/tests/passwordReset.test.ts src/tests/home.test.ts",
     "seed:admin": "tsx src/scripts/seed-admin.ts"
   },
   "engines": {
